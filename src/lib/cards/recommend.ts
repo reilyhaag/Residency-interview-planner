@@ -151,6 +151,8 @@ export function scoreCard(card: Card, flights: SeasonFlight[], prefs: Prefs): Ca
       `${shown != null ? "Your" : "Typical"} welcome offer ${welcomePoints.toLocaleString()} points${shown == null && w.upTo ? ` (yours may be up to ${w.upTo.toLocaleString()}; enter it on Home base)` : ""} after $${w.spend.toLocaleString()} in ${w.months} months; ` +
         (spend >= w.spend ? "your interview travel covers that" : `your interview travel covers about $${Math.round(spend).toLocaleString()} of it`),
     );
+    if (w.extra) reasons.push(`The offer also includes ${w.extra}`);
+    if (w.endsOn) reasons.push(`Limited-time offer, ends ${w.endsOn}`);
   }
   if (card.airline) {
     const n = flights.filter((f) => f.airline === card.airline).length;

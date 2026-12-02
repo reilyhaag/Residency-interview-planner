@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cardPrefs, getSeasonPlan, seasonFlights } from "@/lib/data";
 import { bestAboveLimit, bestForLounges, loungeMap, recommendCards, type CardScore } from "@/lib/cards/recommend";
-import { AIRLINE_NAME, cardById, LOUNGES_CHECKED, TERMS_CHECKED } from "@/lib/cards/catalog";
+import { AIRLINE_NAME, cardById, LOUNGES_CHECKED, TERMS_CHECKED, TERMS_SOURCE } from "@/lib/cards/catalog";
 import { fmtShort, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -222,7 +222,7 @@ export default async function CardsPage() {
       )}
 
       <p className="text-sm text-muted-foreground">
-        Card terms were last checked {TERMS_CHECKED}; welcome offers are typical public offers and yours may differ; fees and benefits change, so confirm on the issuer&apos;s site before applying. Points valued at about 1–1.5¢. Not financial advice.
+        Card terms were last checked {TERMS_CHECKED} against {TERMS_SOURCE}; welcome offers are typical public offers and yours may differ; fees and benefits change, so confirm on the issuer&apos;s site before applying. Points valued at about 1–1.5¢. Not financial advice.
         Change your assumptions (lounge value, guests, airlines, bags, fee limit, cards you have) on{" "}
         <Link href="/settings" className="underline">
           Home base
