@@ -236,7 +236,9 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
     });
     if (res.status === 403) {
       placesRefusedUntil = Date.now() + 3_600_000;
-      throw new PlacesRefused();
+      // Google's reason (e.g. SERVICE_DISABLED, API_KEY_SERVICE_BLOCKED) says which setting on the key to change.
+      const err = ((await res.json().catch(() => null)) as { error?: { message?: string; details?: { reason?: string; metadata?: Record<string, string> }[] } } | null)?.error;
+      throw new PlacesRefused(JSON.stringify({ message: err?.message, details: err?.details?.map((d) => ({ reason: d.reason, ...d.metadata })) }));
     }
     if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const body = (await res.json()) as PlacesResponse;
@@ -257,7 +259,7 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
       });
   }).catch((e) => {
     if (!(e instanceof PlacesRefused)) throw e;
-    console.error("[places] Google refused the key: enable Places API (New) for GOOGLE_MAPS_API_KEY. Pausing lookups for an hour.");
+    console.error(`[places] Google refused the key (pausing lookups for an hour): ${e.message}`);
     return [];
   });
 }
