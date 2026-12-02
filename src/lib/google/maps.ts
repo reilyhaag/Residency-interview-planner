@@ -217,49 +217,89 @@ type PlacesResponse = {
   }[];
 };
 
-// When Google refuses the key (API not enabled on it), stop asking for an hour instead of on every page load.
+// When Google refuses the key for both Places versions, stop asking for an hour instead of on every page load.
 let placesRefusedUntil = 0;
 class PlacesRefused extends Error {}
 
+/** Places API (New): text search for hospitals. */
+async function searchNew(query: string): Promise<PlaceHit[]> {
+  const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": KEY()!,
+      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.websiteUri,places.addressComponents",
+    },
+    body: JSON.stringify({ textQuery: query, includedType: "hospital", regionCode: "US", pageSize: 8 }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.status === 403) {
+    const err = ((await res.json().catch(() => null)) as { error?: { message?: string; details?: { reason?: string }[] } } | null)?.error;
+    throw new PlacesRefused(`Places API (New): ${err?.message ?? "403"} ${err?.details?.map((d) => d.reason).filter(Boolean).join(",") ?? ""}`.trim());
+  }
+  if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as PlacesResponse;
+  return (body.places ?? [])
+    .filter((p) => p.location)
+    .map((p) => {
+      const comp = (t: string) => p.addressComponents?.find((c) => c.types.includes(t))?.shortText ?? "";
+      return {
+        placeId: p.id,
+        name: p.displayName?.text ?? "Hospital",
+        address: p.formattedAddress ?? "",
+        city: comp("locality") || comp("sublocality") || comp("postal_town"),
+        state: comp("administrative_area_level_1"),
+        lat: p.location!.latitude,
+        lng: p.location!.longitude,
+        website: p.websiteUri,
+      };
+    });
+}
+
+/** City and state from a US address like "535 E 70th St, New York, NY 10021, USA". */
+export function cityStateOf(address: string): { city: string; state: string } {
+  const parts = address.split(",").map((x) => x.trim());
+  const i = parts.findIndex((x) => /^[A-Z]{2}( \d{5}(-\d{4})?)?$/.test(x));
+  return i > 0 ? { city: parts[i - 1], state: parts[i].slice(0, 2) } : { city: "", state: "" };
+}
+
+/** The older Places API (Text Search), for keys that have it enabled instead of Places API (New). */
+async function searchLegacy(query: string): Promise<PlaceHit[]> {
+  const url = `https://maps.googleapis.com/maps/api/place/textsearch/json?type=hospital&region=us&query=${encodeURIComponent(query)}&key=${KEY()}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const body = (await res.json()) as {
+    status: string;
+    error_message?: string;
+    results?: { place_id: string; name: string; formatted_address?: string; geometry?: { location: LatLng } }[];
+  };
+  if (body.status === "REQUEST_DENIED") throw new PlacesRefused(`Places API: ${body.error_message ?? "request denied"}`);
+  if (body.status !== "OK" && body.status !== "ZERO_RESULTS") throw new Error(`Places API ${body.status}: ${body.error_message ?? ""}`);
+  return (body.results ?? [])
+    .filter((r) => r.geometry)
+    .slice(0, 8)
+    .map((r) => ({ placeId: r.place_id, name: r.name, address: r.formatted_address ?? "", ...cityStateOf(r.formatted_address ?? ""), lat: r.geometry!.location.lat, lng: r.geometry!.location.lng }));
+}
+
+/** Hospitals matching a search, from Places API (New), or the older Places API if that's the one the key allows. */
 export async function searchHospitals(query: string): Promise<PlaceHit[]> {
   if (!KEY() || query.trim().length < 3 || Date.now() < placesRefusedUntil) return [];
   return cached(`places:${query.trim().toLowerCase()}`, 30 * 86_400_000, async (): Promise<PlaceHit[]> => {
-    const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": KEY()!,
-        "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.websiteUri,places.addressComponents",
-      },
-      body: JSON.stringify({ textQuery: query, includedType: "hospital", regionCode: "US", pageSize: 8 }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.status === 403) {
-      placesRefusedUntil = Date.now() + 3_600_000;
-      // Google's reason (e.g. SERVICE_DISABLED, API_KEY_SERVICE_BLOCKED) says which setting on the key to change.
-      const err = ((await res.json().catch(() => null)) as { error?: { message?: string; details?: { reason?: string; metadata?: Record<string, string> }[] } } | null)?.error;
-      throw new PlacesRefused(JSON.stringify({ message: err?.message, details: err?.details?.map((d) => ({ reason: d.reason, ...d.metadata })) }));
+    try {
+      return await searchNew(query);
+    } catch (e) {
+      if (!(e instanceof PlacesRefused)) throw e;
+      try {
+        return await searchLegacy(query);
+      } catch (e2) {
+        if (e2 instanceof PlacesRefused) throw new PlacesRefused(`${e.message} | ${e2.message}`);
+        throw e2;
+      }
     }
-    if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const body = (await res.json()) as PlacesResponse;
-    return (body.places ?? [])
-      .filter((p) => p.location)
-      .map((p) => {
-        const comp = (t: string) => p.addressComponents?.find((c) => c.types.includes(t))?.shortText ?? "";
-        return {
-          placeId: p.id,
-          name: p.displayName?.text ?? "Hospital",
-          address: p.formattedAddress ?? "",
-          city: comp("locality") || comp("sublocality") || comp("postal_town"),
-          state: comp("administrative_area_level_1"),
-          lat: p.location!.latitude,
-          lng: p.location!.longitude,
-          website: p.websiteUri,
-        };
-      });
   }).catch((e) => {
     if (!(e instanceof PlacesRefused)) throw e;
-    console.error(`[places] Google refused the key (pausing lookups for an hour): ${e.message}`);
+    placesRefusedUntil = Date.now() + 3_600_000;
+    console.error(`[places] Google refused the key for both Places APIs (pausing lookups for an hour): ${e.message}`);
     return [];
   });
 }
+
