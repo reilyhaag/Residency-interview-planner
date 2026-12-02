@@ -14,12 +14,15 @@ export const hasGoogleMaps = () => !!KEY();
 
 async function cached<T>(key: string, maxAgeMs: number, load: () => Promise<T>): Promise<T> {
   const [hit] = await db.select().from(apiCache).where(eq(apiCache.key, key));
-  if (hit && Date.now() - hit.fetchedAt.getTime() < maxAgeMs) return hit.data as T;
+  // "Nothing found" is cached too (as a marker, since the column can't be null), so it isn't asked again.
+  const unwrap = (d: unknown) => ((d as { __none?: boolean } | null)?.__none ? null : d) as T;
+  if (hit && Date.now() - hit.fetchedAt.getTime() < maxAgeMs) return unwrap(hit.data);
   const data = await load();
+  const stored = (data ?? { __none: true }) as object;
   await db
     .insert(apiCache)
-    .values({ key, data: data as object, fetchedAt: new Date() })
-    .onConflictDoUpdate({ target: apiCache.key, set: { data: data as object, fetchedAt: new Date() } });
+    .values({ key, data: stored, fetchedAt: new Date() })
+    .onConflictDoUpdate({ target: apiCache.key, set: { data: stored, fetchedAt: new Date() } });
   return data;
 }
 
@@ -91,7 +94,11 @@ async function computeRoute(from: LatLng, to: LatLng, mode: "DRIVE" | "TRANSIT",
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
-  if (!res.ok) throw new Error(`Routes API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) {
+    const msg = `Routes API ${res.status}: ${(await res.text()).slice(0, 300)}`;
+    if (res.status === 403) console.error(`[routes] ${msg}`);
+    throw new Error(msg);
+  }
   return ((await res.json()) as RoutesResponse).routes?.[0];
 }
 
@@ -197,7 +204,9 @@ export async function geocode(address: string): Promise<(LatLng & { formatted: s
   return cached(`geocode:${address.trim().toLowerCase()}`, 90 * 86_400_000, async () => {
     const url = `https://maps.googleapis.com/maps/api/geocode/json?region=us&address=${encodeURIComponent(address)}&key=${KEY()}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    const body = (await res.json()) as { results?: { formatted_address: string; geometry: { location: LatLng } }[] };
+    const body = (await res.json()) as { status?: string; error_message?: string; results?: { formatted_address: string; geometry: { location: LatLng } }[] };
+    // A refused key isn't "address not found": throw so it isn't cached, and say why in the logs.
+    if (body.status === "REQUEST_DENIED" || body.status === "OVER_QUERY_LIMIT") throw new Error(`Geocoding API ${body.status}: ${body.error_message ?? ""}`);
     const r = body.results?.[0];
     return r ? { lat: r.geometry.location.lat, lng: r.geometry.location.lng, formatted: r.formatted_address } : null;
   });
