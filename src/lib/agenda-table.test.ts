@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import programs from "@/data/ortho-programs.json";
+import programs from "@/data/fellowship-programs.json";
 import { matchProgram } from "./agenda";
 import { cleanCell, findTimes, parseAgendaTable, parseSocial } from "./agenda-table";
 
@@ -74,15 +74,16 @@ describe("parseAgendaTable on a real schedule", () => {
   });
   it("finds the program inside the address when there's no program column", () => {
     const uc = rows.find((r) => r.date === "2027-03-22")!;
-    expect(matchProgram(uc.programText, programs)).toMatchObject({ kind: "matched", programId: "uchicago" });
+    expect(matchProgram(uc.programText, programs)).toMatchObject({ kind: "matched", programId: "sm-uchicago" });
     expect(uc).toMatchObject({ startTime: "06:45", endTime: "13:00" });
   });
-  it("matches every listed program by name", () => {
+  it("matches every program on the schedule", () => {
     const ids = rows.map((r) => {
       const m = matchProgram(r.programText, programs);
       return m.kind === "matched" ? m.programId : null;
     });
-    expect(ids.filter((x) => x === null)).toHaveLength(3); // Hoag, Kaiser OC, Kaiser San Diego: not residency programs on the list
-    expect(ids).toContain("pitt");
+    // Every program on this sports medicine schedule is on the fellowship list, Hoag and both Kaisers included.
+    expect(ids.filter((x) => x === null)).toHaveLength(0);
+    expect(ids).toEqual(expect.arrayContaining(["sm-pitt", "sm-hoag", "sm-kaiser-oc", "sm-kaiser-sd", "sm-bch"]));
   });
 });

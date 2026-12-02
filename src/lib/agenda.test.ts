@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import programs from "@/data/ortho-programs.json";
+import programs from "@/data/fellowship-programs.json";
 import { matchProgram, parseAgenda } from "./agenda";
 
 const PASTED = `Thu, Jan 7, 2027	Hospital for Special Surgery (HSS)
@@ -54,30 +54,31 @@ describe("matchProgram", () => {
   const m = (name: string) => matchProgram(name, programs);
   it("matches the names applicants actually use", () => {
     const expected: Record<string, string> = {
-      "Hospital for Special Surgery (HSS)": "hss",
-      "University of Michigan": "michigan",
-      Pitt: "pitt",
-      "Duke Sports Medicine Center": "duke",
-      Brown: "brown",
-      "Boston Children's Hospital / Harvard": "harvard-combined",
-      UMass: "umass",
-      "Boston University": "boston-university",
-      "UC San Francisco (UCSF)": "ucsf",
-      "Stanford University": "stanford",
-      "Columbia University": "columbia",
-      "New Mexico": "unm",
-      "University of Utah": "utah",
-      "Cedars-Sinai": "cedars-sinai",
-      USC: "usc",
-      Wisconsin: "wisconsin",
-      UChicago: "uchicago",
+      "Hospital for Special Surgery (HSS)": "sm-hss",
+      "University of Michigan": "sm-michigan",
+      Pitt: "sm-pitt",
+      "Duke Sports Medicine Center": "sm-duke",
+      Brown: "sm-brown",
+      "Boston Children's Hospital / Harvard": "sm-bch",
+      UMass: "sm-umass",
+      "Boston University": "sm-bu",
+      "UC San Francisco (UCSF)": "sm-ucsf",
+      "Hoag Orthopedic Institute": "sm-hoag",
+      "Stanford University": "sm-stanford",
+      "Columbia University": "sm-columbia",
+      "New Mexico": "sm-unm",
+      "Kaiser OC": "sm-kaiser-oc",
+      "University of Utah": "sm-utah",
+      "Cedars-Sinai": "sm-cedars",
+      USC: "sm-usc",
+      Wisconsin: "sm-wisconsin",
+      "Kaiser San Diego": "sm-kaiser-sd",
+      UChicago: "sm-uchicago",
     };
     for (const [name, id] of Object.entries(expected)) expect([name, m(name)]).toMatchObject([name, { kind: "matched", programId: id }]);
   });
   it("says so when nothing on the list fits", () => {
-    expect(m("Hoag Orthopedic Institute").kind).toBe("none");
-    expect(m("Kaiser OC").kind).toBe("none");
+    expect(m("Naval Medical Center Portsmouth").kind).toBe("none");
     // Sharing a city isn't a match.
-    expect(m("Kaiser San Diego").kind).toBe("none");
-  });
-});
+    expect(m("Naval Medical Center San Diego").kind).toBe("none");
+  });});

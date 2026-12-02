@@ -10,6 +10,7 @@ import { InvitePeople } from "./InvitePeople";
 import { hasGoogleMaps } from "@/lib/google/maps";
 import { AIRPORTS } from "@/lib/geo";
 import { CARDS } from "@/lib/cards/catalog";
+import { FELLOWSHIP_TYPES } from "@/lib/fellowships";
 import { fmtHours } from "@/lib/format";
 
 export default async function SettingsPage() {
@@ -28,12 +29,30 @@ export default async function SettingsPage() {
         <Link href="/">Home</Link> <span aria-hidden>/</span> <span className="text-foreground">Home base</span>
       </nav>
       <div>
-        <h1 className="text-3xl font-normal tracking-tight">Home base and travel rules</h1>
+        <h1 className="text-3xl font-normal tracking-tight">Fellowship, home base and travel rules</h1>
         <p className="mt-1.5 text-muted-foreground">Where every trip starts and ends, and how the planner chooses between flying, driving and staying out.</p>
       </div>
 
       <div className="flex flex-wrap items-start gap-5">
         <ActionForm action={saveHomeBase} success="Saved. Trips re-planned." reset={false} className="min-w-0 flex-[999_1_32rem] space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="font-medium">Fellowship</CardTitle>
+              <CardDescription>The program list, search and paste matching use this type.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Field label="Fellowship type">
+                <Select name="fellowshipType" defaultValue={p.fellowshipType}>
+                  {Object.entries(FELLOWSHIP_TYPES).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle className="font-medium">Home base</CardTitle>

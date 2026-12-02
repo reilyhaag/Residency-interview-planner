@@ -10,7 +10,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
   title: "Interview Planner",
-  description: "Plan travel for residency interview season",
+  description: "Plan travel for orthopaedic fellowship interview season",
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };

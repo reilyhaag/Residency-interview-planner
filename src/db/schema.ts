@@ -76,6 +76,8 @@ export const profiles = pgTable("profiles", {
   userId: text("user_id")
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
+  /** Which orthopaedic fellowship they're interviewing for (lib/fellowships.ts); filters the program list. */
+  fellowshipType: text("fellowship_type").notNull().default("sports_medicine"),
   homeAirport: text("home_airport"), // IATA, e.g. "ORD"
   homeAddress: text("home_address"),
   homeLat: doublePrecision("home_lat"),
@@ -94,7 +96,7 @@ export const profiles = pgTable("profiles", {
   updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
 });
 
-// ---------- Programs: seeded ortho programs plus any an applicant adds ----------
+// ---------- Programs: seeded fellowship programs plus any an applicant adds ----------
 export const programs = pgTable(
   "programs",
   {
@@ -106,9 +108,10 @@ export const programs = pgTable(
     state: text("state").notNull(),
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
-    specialty: text("specialty").notNull().default("orthopaedic_surgery"),
+    /** Fellowship type key (lib/fellowships.ts), e.g. "sports_medicine". */
+    specialty: text("specialty").notNull().default("sports_medicine"),
     website: text("website"),
-    /** "seed" (src/data/ortho-programs.ts), "places" (Google Places), or "manual". */
+    /** "seed" (src/data/fellowship-programs.json), "places" (Google Places), or "manual". */
     source: text("source").notNull().default("seed"),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
   },

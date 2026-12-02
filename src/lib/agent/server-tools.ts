@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
+import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { searchFlights } from "@/lib/flights";
 import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
 import { airportByCode } from "@/lib/geo";
@@ -32,6 +33,7 @@ export const serverTools = [
       const s = await getSeasonPlan(user.userId);
       const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
       return {
+        fellowship: FELLOWSHIP_TYPES[s.profile.fellowshipType as FellowshipType] ?? s.profile.fellowshipType,
         home: { airport: s.profile.homeAirport, address: s.profile.homeAddress, maxDriveHours: s.profile.maxDriveHours },
         trips: s.plan.trips.map((t) => ({
           trip: t.index + 1,
@@ -81,7 +83,7 @@ export const serverTools = [
   }),
   tool({
     name: "search_programs",
-    description: "Search orthopaedic surgery programs by name, hospital, city or state. Returns ids to use when adding interviews.",
+    description: "Search fellowship programs of their type by name, hospital, city or state. Returns ids to use when adding interviews.",
     schema: z.object({ query: z.string() }),
     run: async ({ query }, user) => (await searchPrograms(user.userId, query, 10)).map((p) => ({ id: p.id, name: p.name, hospital: p.hospital, city: p.city, state: p.state })),
   }),

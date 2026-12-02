@@ -1,5 +1,6 @@
 // Parses a pasted interview list ("Thu, Jan 7, 2027<TAB>Hospital for Special Surgery (HSS)") into dated rows,
 // and matches each name to a program. Pure, so it's tested and shared with the browser preview.
+import { slugOf } from "./fellowships";
 
 export type AgendaRow = { line: number; raw: string; date: string | null; name: string; yearGuessed: boolean };
 
@@ -62,16 +63,18 @@ export type Match =
   | { kind: "choose"; candidates: string[] }
   | { kind: "none" };
 
-/** What applicants actually call programs. Keys are normalized names. */
+/** What applicants actually call programs. Keys are normalized names; values are program slugs (lib/fellowships.ts). */
 const ALIASES: Record<string, string> = {
   hss: "hss",
   "hospital for special surgery": "hss",
   pitt: "pitt",
   upmc: "pitt",
+  "university of pittsburgh": "pitt",
   ucsf: "ucsf",
   "uc san francisco": "ucsf",
   ucla: "ucla",
   usc: "usc",
+  "university of southern california": "usc",
   uchicago: "uchicago",
   "university of chicago": "uchicago",
   "the university of chicago": "uchicago",
@@ -79,52 +82,81 @@ const ALIASES: Record<string, string> = {
   "new mexico": "unm",
   unm: "unm",
   umass: "umass",
-  bu: "boston-university",
-  "boston university": "boston-university",
-  "boston children s hospital harvard": "harvard-combined",
-  "boston children s": "harvard-combined",
-  harvard: "harvard-combined",
-  "mass general": "harvard-combined",
-  mgh: "harvard-combined",
+  bu: "bu",
+  "boston university": "bu",
+  "boston children s hospital harvard": "bch",
+  "boston children s": "bch",
+  bch: "bch",
+  harvard: "mgh",
+  "mass general": "mgh",
+  mgh: "mgh",
   michigan: "michigan",
   "u michigan": "michigan",
+  "university of michigan": "michigan",
   wisconsin: "wisconsin",
   "uw madison": "wisconsin",
+  "uw health": "wisconsin",
   utah: "utah",
+  "university of utah": "utah",
   duke: "duke",
   brown: "brown",
   stanford: "stanford",
   columbia: "columbia",
-  cedars: "cedars-sinai",
-  "cedars sinai": "cedars-sinai",
+  cedars: "cedars",
+  "cedars sinai": "cedars",
+  "kerlan jobe": "cedars",
+  hoag: "hoag",
+  "kaiser oc": "kaiser-oc",
+  "kaiser orange county": "kaiser-oc",
+  "kaiser irvine": "kaiser-oc",
+  "kaiser permanente irvine": "kaiser-oc",
+  "kaiser permanente orange county": "kaiser-oc",
+  "kaiser san diego": "kaiser-sd",
+  "kaiser sd": "kaiser-sd",
+  "kaiser permanente san diego": "kaiser-sd",
   "wash u": "washu",
   washu: "washu",
   penn: "penn",
   upenn: "penn",
-  jefferson: "rothman-jefferson",
-  rothman: "rothman-jefferson",
-  hopkins: "johns-hopkins",
-  jhu: "johns-hopkins",
-  mayo: "mayo-rochester",
-  nyu: "nyu-langone",
-  "mount sinai": "mount-sinai",
+  jefferson: "rothman",
+  rothman: "rothman",
+  hopkins: "hopkins",
+  jhu: "hopkins",
+  mayo: "mayo",
+  nyu: "nyu",
+  "lenox hill": "lenox-hill",
   ohsu: "ohsu",
-  ucsd: "ucsd",
-  uci: "uc-irvine",
-  "uc irvine": "uc-irvine",
-  "uc davis": "uc-davis",
-  utsw: "ut-southwestern",
-  "ut southwestern": "ut-southwestern",
+  utsw: "utsw",
+  "ut southwestern": "utsw",
   vandy: "vanderbilt",
   vanderbilt: "vanderbilt",
   emory: "emory",
-  "campbell clinic": "campbell-clinic",
-  uw: "uw-seattle",
-  "university of washington": "uw-seattle",
+  uw: "uw",
+  "university of washington": "uw",
+  steadman: "steadman",
+  "steadman philippon": "steadman",
+  vail: "steadman",
+  asmi: "asmi",
+  andrews: "asmi",
+  "andrews institute": "andrews-fl",
+  "american sports medicine institute": "asmi",
+  "cleveland clinic": "cleveland-clinic",
+  rush: "rush",
+  "midwest orthopaedics at rush": "rush",
+  scripps: "scripps",
+  scoi: "scoi",
+  orthocarolina: "orthocarolina",
+  hughston: "hughston",
+  "henry ford": "henry-ford",
+  "houston methodist": "houston-methodist",
+  "union memorial": "union-memorial",
+  georgetown: "georgetown",
+  "ohio state": "ohio-state",
+  osu: "ohio-state",
 };
 
 const STOP = new Set(
-  "the of and at for in university univ school college medicine medical center centre hospital hospitals health sciences science orthopaedic orthopaedics orthopedic orthopedics surgery program residency department dept sports institute system clinic foundation".split(
+  "the of and at for in university univ school college medicine medical center centre hospital hospitals health sciences science orthopaedic orthopaedics orthopedic orthopedics surgery program residency fellowship department dept sports institute system clinic foundation".split(
     " ",
   ),
 );
@@ -147,12 +179,14 @@ function variants(name: string): string[] {
 }
 
 export function matchProgram(name: string, programs: MatchableProgram[]): Match {
-  const ids = new Set(programs.map((p) => p.id));
+  // Nicknames point at slugs; the programs passed in (one fellowship type, plus the person's own) give the ids.
+  const bySlug = new Map(programs.map((p) => [slugOf(p.id), p.id]));
+  const ids = { has: (slug: string) => bySlug.has(slug) };
   for (const v of variants(name)) {
     // As typed, then without filler words ("Columbia University" -> "columbia").
     for (const key of [v, tokens(v).join(" ")]) {
       const alias = ALIASES[key];
-      if (alias && ids.has(alias)) return { kind: "matched", programId: alias, score: 1, alternatives: [] };
+      if (alias && ids.has(alias)) return { kind: "matched", programId: bySlug.get(alias)!, score: 1, alternatives: [] };
     }
   }
   // A known multi-word name inside longer text ("The University of Chicago Bernard A Mitchell Hospital, 5815 S…").
@@ -161,7 +195,7 @@ export function matchProgram(name: string, programs: MatchableProgram[]): Match 
     .sort((a, b) => b.length - a.length);
   for (const v of variants(name)) {
     const hit = phrases.find((k) => ` ${v} `.includes(` ${k} `));
-    if (hit) return { kind: "matched", programId: ALIASES[hit], score: 0.9, alternatives: [] };
+    if (hit) return { kind: "matched", programId: bySlug.get(ALIASES[hit])!, score: 0.9, alternatives: [] };
   }
   // The program's own name written out ("University of Pittsburgh" for "University of Pittsburgh (UPMC)").
   const own = programs

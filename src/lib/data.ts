@@ -6,11 +6,13 @@ import { airportByCode } from "@/lib/geo";
 import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
 import type { SeasonFlight } from "@/lib/cards/recommend";
 import { airportsTouched } from "@/lib/flights/types";
+import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
 import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
 
 export type Profile = typeof profiles.$inferSelect;
 
 export const DEFAULT_PROFILE: Omit<Profile, "userId" | "updatedAt"> = {
+  fellowshipType: DEFAULT_FELLOWSHIP,
   homeAirport: null,
   homeAddress: null,
   homeLat: null,
@@ -146,6 +148,12 @@ export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
     });
 }
 
+/** Programs this person sees: seeded ones of their fellowship type, plus any they added themselves. */
+async function visibleWhere(userId: string) {
+  const { fellowshipType } = await getProfile(userId);
+  return or(and(isNull(programs.createdBy), eq(programs.specialty, fellowshipType)), eq(programs.createdBy, userId));
+}
+
 export async function searchPrograms(userId: string, q: string, limit = 12): Promise<Program[]> {
   const term = `%${q.trim().replace(/[%_]/g, "")}%`;
   return db
@@ -153,7 +161,7 @@ export async function searchPrograms(userId: string, q: string, limit = 12): Pro
     .from(programs)
     .where(
       and(
-        or(isNull(programs.createdBy), eq(programs.createdBy, userId)),
+        await visibleWhere(userId),
         q.trim() ? or(ilike(programs.name, term), ilike(programs.hospital, term), ilike(programs.city, term), ilike(programs.state, term), ilike(programs.id, term)) : undefined,
       ),
     )
@@ -161,9 +169,9 @@ export async function searchPrograms(userId: string, q: string, limit = 12): Pro
     .limit(limit);
 }
 
-/** Programs everyone shares (seeded) plus the ones this person added. */
+/** Seeded programs of this person's fellowship type plus the ones they added. */
 export async function visiblePrograms(userId: string): Promise<Program[]> {
-  return db.select().from(programs).where(or(isNull(programs.createdBy), eq(programs.createdBy, userId))).orderBy(asc(programs.name));
+  return db.select().from(programs).where(await visibleWhere(userId)).orderBy(asc(programs.name));
 }
 
 export { inPersonEvents };

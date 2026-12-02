@@ -38,7 +38,8 @@ setting fails the deploy visibly rather than half-working.
 ## Deploys and migrations
 
 `npm start` runs `node src/db/migrate.mjs && next start`. Each deploy applies new migrations in `drizzle/`, upserts
-the seeded programs (only rows with `source = 'seed'`, never ones people added), then starts the app. A failing
+the seeded programs (only rows with `source = 'seed'`, never ones people added), moves interviews off any seeded
+program that's no longer listed (the old residency list) to its fellowship entry, then starts the app. A failing
 migration stops the new deployment; with the healthcheck set, Railway keeps serving the old one.
 
 Schema changes: edit `src/db/schema.ts`, run `npm run db:generate`, read the SQL, commit both. CI fails if they
@@ -60,6 +61,7 @@ disagree. Keep migrations additive while old code is still serving.
 
 ## Keeping data current
 
-- Programs: `src/data/ortho-programs.json`. Add or fix entries and redeploy.
+- Programs: `src/data/fellowship-programs.json` (id, slug, fellowship type, site, coordinates). Add or fix entries and
+  redeploy; nicknames that match pasted names live in `ALIASES` in `src/lib/agenda.ts`.
 - Card terms: `src/lib/cards/catalog.ts`; bump `TERMS_CHECKED` when you review them.
 - Airports: `src/data/airports.json` from OurAirports (US, scheduled service).

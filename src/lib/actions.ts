@@ -10,6 +10,7 @@ import { flightSelections, hotelSelections, interviewEvents, interviews, invites
 import type { HotelOption } from "@/lib/hotel-types";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { isAdmin } from "@/lib/signup";
+import { isFellowshipType } from "@/lib/fellowships";
 import { matchProgram } from "@/lib/agenda";
 import { parseAgendaTable, type AgendaItem } from "@/lib/agenda-table";
 import { extractAgendaWithClaude } from "@/lib/agenda-ai";
@@ -57,8 +58,10 @@ export async function saveHomeBase(fd: FormData) {
     return Number.isFinite(n) && str(fd, k) !== "" ? Math.min(max, Math.max(min, n)) : dflt;
   };
   const cardIds = new Set(CARDS.map((c) => c.id));
+  const type = str(fd, "fellowshipType");
   const values = {
     userId: user.id,
+    fellowshipType: isFellowshipType(type) ? type : current.fellowshipType,
     homeAirport: airport?.iata ?? null,
     homeAddress: address,
     homeLat: lat,
@@ -105,9 +108,10 @@ export async function createInterview(fd: FormData) {
 /** A program that isn't on the list, from a Google Places hospital (or typed by hand). Visible only to its creator. */
 async function addProgram(userId: string, p: { name: string; hospital?: string | null; address?: string | null; city: string; state: string; lat: number | null; lng: number | null; website?: string | null; source: "places" | "manual"; key: string }) {
   const id = `${p.source}-${p.key}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 80);
+  const { fellowshipType } = await getProfile(userId);
   await db
     .insert(programs)
-    .values({ id, name: p.name, hospital: p.hospital ?? p.name, address: p.address, city: p.city || "Unknown", state: p.state || "", lat: p.lat, lng: p.lng, website: p.website, source: p.source, createdBy: userId })
+    .values({ id, name: p.name, hospital: p.hospital ?? p.name, address: p.address, city: p.city || "Unknown", state: p.state || "", lat: p.lat, lng: p.lng, website: p.website, source: p.source, specialty: fellowshipType, createdBy: userId })
     .onConflictDoNothing();
   return id;
 }
@@ -403,6 +407,7 @@ export async function agentSetHomeBase(input: { address?: string; airport?: stri
   const user = await requireUser();
   const current = await getProfile(user.id);
   const fd = new FormData();
+  fd.set("fellowshipType", current.fellowshipType);
   fd.set("homeAddress", input.address ?? current.homeAddress ?? "");
   fd.set("homeAirport", input.airport ?? current.homeAirport ?? "");
   fd.set("maxDriveHours", String(input.maxDriveHours ?? current.maxDriveHours));

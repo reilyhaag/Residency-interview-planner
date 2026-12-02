@@ -6,7 +6,7 @@ import type { AgendaItem } from "./agenda-table";
 
 /**
  * Reads any pasted interview schedule (a spreadsheet, an email, notes) into AgendaItems with Claude, using
- * structured output so the result always fits the schema. Returns null when Claude isn't set up or the call fails,
+ * structured output so the result always fits the schema (fellowship interviews). Returns null when Claude isn't set up or the call fails,
  * and the caller falls back to the rule-based parser.
  */
 const MODEL = process.env.AGENT_MODEL || "claude-opus-5-5";
@@ -34,7 +34,7 @@ const Item = z.object({
 
 const Result = z.object({ interviews: z.array(Item) });
 
-const INSTRUCTIONS = `Extract every residency interview from the pasted text into the schema.
+const INSTRUCTIONS = `Extract every orthopaedic fellowship interview from the pasted text into the schema.
 
 Rules:
 - One entry per interview. Keep the order they appear in.

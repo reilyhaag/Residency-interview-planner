@@ -1,7 +1,7 @@
 # Interview Planner
 
-Plans travel for orthopaedic surgery residency interview season. Paste your interview list; the app finds each
-program, works out trips from your home base (drives for anything close, staying on the road for back-to-back
+Plans travel for orthopaedic surgery fellowship interview season (for residents applying to fellowship). Pick your
+fellowship type, paste your interview list; the app finds each program, works out trips from your home base (drives for anything close, staying on the road for back-to-back
 days, going home when there's a free day), searches flights for each leg (Google Flights via SerpApi; search only, you book on the airline's site) against
 the time you're actually free,
 shows drive / transit / rideshare options at each airport, and recommends a credit card from the flights you pick.
@@ -30,7 +30,7 @@ means the helper says it isn't available.
 | `npm run typecheck` | TypeScript check |
 | `npm test` | Vitest: trip planner, agenda parser and matcher, card recommender, issues |
 | `npm run db:generate` | Generate a migration in `drizzle/` from `src/db/schema.ts` |
-| `npm run db:migrate` | Apply migrations and seed programs from `src/data/ortho-programs.json` |
+| `npm run db:migrate` | Apply migrations and seed programs from `src/data/fellowship-programs.json` |
 | `npm run build` / `npm start` | Production build; `start` migrates first, then serves |
 
 ## How it's put together
@@ -44,8 +44,9 @@ means the helper says it isn't available.
 - `src/lib/cards/`: card catalog (terms dated in `TERMS_CHECKED`) and the season recommender.
 - `src/lib/agent/`: the Claude helper, ported from doctor-tracker (CopilotKit + Messages API loop, stored
   transcripts, compaction), with travel tools.
-- `src/data/`: airports (OurAirports, public domain) and the curated program list. Neither ACGME nor FREIDA has a
-  public API, so programs are maintained by hand; anything missing is found on Google Places.
+- `src/data/`: airports (OurAirports, public domain) and the curated fellowship list (sports medicine so far; types
+  in `src/lib/fellowships.ts`). There's no public fellowship directory API, so programs are maintained by hand;
+  anything missing is found on Google Places.
 
 ## Deploying
 

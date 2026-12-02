@@ -4,13 +4,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { searchPrograms } from "@/lib/data";
+import { getProfile, searchPrograms } from "@/lib/data";
+import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
 import { AddFromPlace, AddFromProgram } from "./AddButtons";
 
 export default async function ProgramsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const { q = "" } = await searchParams;
   const user = await requireUser();
+  const { fellowshipType } = await getProfile(user.id);
+  const typeLabel = FELLOWSHIP_TYPES[fellowshipType as FellowshipType] ?? "Orthopaedic";
   const [list, places] = await Promise.all([searchPrograms(user.id, q, q ? 40 : 200), q.trim().length >= 3 ? searchHospitals(q).catch(() => []) : Promise.resolve([])]);
   const points = list.filter((p) => p.lat != null && p.lng != null).map((p) => ({ id: p.id, kind: "program" as const, label: p.name, sub: `${p.city}, ${p.state}`, lat: p.lat!, lng: p.lng! }));
 
@@ -19,7 +22,17 @@ export default async function ProgramsPage({ searchParams }: { searchParams: Pro
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
         <Link href="/">Home</Link> <span aria-hidden>/</span> <span className="text-foreground">Programs</span>
       </nav>
-      <h1 className="text-3xl font-normal tracking-tight">Orthopaedic surgery programs</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-3xl font-normal tracking-tight">{typeLabel} fellowships</h1>
+        <Link href="/settings" className="text-sm underline">
+          Change fellowship type
+        </Link>
+      </div>
+      {!list.length && !q && (
+        <p className="rounded-2xl bg-muted p-4 text-sm">
+          We don&apos;t have a list of {typeLabel.toLowerCase()} fellowships yet. Search any hospital below to add interviews; pasted schedules are looked up on Google Maps too.
+        </p>
+      )}
       <form role="search" className="flex max-w-xl gap-2">
         <label htmlFor="q" className="sr-only">
           Search programs
@@ -51,7 +64,7 @@ export default async function ProgramsPage({ searchParams }: { searchParams: Pro
                   <td className="px-5 py-2.5 font-medium">{p.name}</td>
                   <td className="px-2 py-2.5 text-muted-foreground">{p.hospital}</td>
                   <td className="px-2 py-2.5 whitespace-nowrap">
-                    {p.city}, {p.state}
+                    {p.lat == null || !p.state ? <span className="text-muted-foreground">Location not set</span> : `${p.city}, ${p.state}`}
                   </td>
                   <td className="px-5 py-2.5 text-right">
                     <AddFromProgram programId={p.id} />
