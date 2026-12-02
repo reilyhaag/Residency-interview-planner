@@ -11,7 +11,7 @@ import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/ma
 import { airportByCode, nearbyAirports } from "@/lib/geo";
 import { rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
 import { localToInstant, tzForState } from "@/lib/timezones";
-import { LOUNGES, NETWORK_LABEL, type LoungeNetwork } from "@/lib/cards/catalog";
+import { LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PickButton, PickControls } from "./FlightButtons";
@@ -75,7 +75,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
     console.error("[flights] search failed", e);
     error = true;
   }
-  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines) : [];
+  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
   const fitting = ranked.filter((o) => o.fits);
   const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
   const pick = s.picks.get(leg.key);
@@ -95,7 +95,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
       : null,
   ]);
 
-  const lounges = (Object.keys(LOUNGES) as LoungeNetwork[]).filter((n) => LOUNGES[n].includes(origin.iata));
+  const lounges = LOUNGE_SITES.filter((x) => x.airport === origin.iata);
   const airportChip = (a: { iata: string; km?: number }, which: "from" | "to", selected: boolean) => {
     const q = new URLSearchParams({ key: leg.key, ...(which === "from" ? { from: a.iata, to: dest.iata } : { from: origin.iata, to: a.iata }) });
     return (
@@ -197,6 +197,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     </span>
                     {!o.fits && <Badge variant="warning">Outside window</Badge>}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
+                    {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {o.airlineName} · {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop (${o.segments.slice(0, -1).map((x) => x.to).join(", ")})` : "nonstop"} · {formatDuration(o.durationMin)}
@@ -236,7 +237,24 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               <CardTitle className="font-medium">Lounges at {origin.iata}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">
-              {lounges.length ? lounges.map((n) => <p key={n}>{NETWORK_LABEL[n]}</p>) : <p className="text-muted-foreground">No major card or airline lounges we know of. Priority Pass may have one.</p>}
+              {lounges.length ? (
+                <ul className="space-y-1.5">
+                  {lounges.map((x) => {
+                    const ok = pick ? reachable(x, pick.offer.airline) : null;
+                    return (
+                      <li key={`${x.network}-${x.where ?? ""}`}>
+                        <span className={cn(ok === false && "text-muted-foreground line-through")}>{NETWORK_LABEL[x.network]}</span>
+                        <span className="text-muted-foreground">
+                          {x.where ? ` · ${x.where}` : ""} · {reachNote(x)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">No card or airline lounges we know of here.</p>
+              )}
+              {pick && lounges.length > 0 && <p className="text-xs text-muted-foreground">Crossed out: your picked flight can&apos;t reach it.</p>}
               <Link href="/cards" className="mt-2 inline-block font-medium text-chart-1 hover:underline">
                 Which card gets you in →
               </Link>

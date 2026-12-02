@@ -5,8 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { estimatedFare, getSeasonPlan, shortName, stayCost } from "@/lib/data";
-import { findIssues } from "@/lib/issues";
+import { estimatedFare, getSeasonPlan, picksOf, shortName, stayCost } from "@/lib/data";
+import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtLong, fmtRange, money } from "@/lib/format";
 import { daysBetween, windowTooShort } from "@/lib/itinerary";
@@ -20,7 +20,7 @@ export default async function OverviewPage() {
   const flights = s.legs.filter((l) => l.mode === "fly");
   const picked = flights.filter((l) => s.picks.has(l.key)).length;
   const airfare = flights.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
-  const issues = findIssues(s.plan, labels);
+  const issues = findIssues(s.plan, labels, picksOf(s));
   const firstDate = s.rows.flatMap((r) => r.events.map((e) => e.date)).filter((d) => d >= today).sort()[0];
   const map = seasonMapData(s);
   const share = flights.length ? picked / flights.length : 0;
@@ -128,7 +128,7 @@ export default async function OverviewPage() {
           </CardAction>
         </CardHeader>
         <CardContent>
-          {!issues.length && <p className="text-sm text-muted-foreground">No red-eyes, tight connections or costly gaps right now.</p>}
+          {!issues.length && <p className="text-sm text-muted-foreground">No overlaps, red-eyes, tight connections or costly gaps right now.</p>}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {issues.map((i) => (
               <div key={i.title + i.kind} className="rounded-2xl bg-muted p-3.5">
@@ -137,7 +137,7 @@ export default async function OverviewPage() {
                     {i.title}
                   </Link>
                   <span className="shrink-0 text-xs font-medium text-chart-1">
-                    {i.kind === "red-eye" ? "Red-eye" : i.kind === "too-tight" ? "Too tight" : i.kind === "gap" ? "Stay out?" : "Location"}
+                    {ISSUE_LABEL[i.kind]}
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{i.detail}</p>

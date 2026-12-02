@@ -4,10 +4,11 @@ import { db } from "@/db";
 import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode } from "@/lib/geo";
 import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
-import type { SeasonFlight } from "@/lib/cards/recommend";
+import { MAJOR_AIRLINES, type Prefs, type SeasonFlight } from "@/lib/cards/recommend";
 import { airportsTouched } from "@/lib/flights/types";
 import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
 import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
+import type { Picks } from "@/lib/issues";
 
 export type Profile = typeof profiles.$inferSelect;
 
@@ -21,10 +22,13 @@ export const DEFAULT_PROFILE: Omit<Profile, "userId" | "updatedAt"> = {
   maxStops: 1,
   maxDriveHours: 4,
   checkedBags: 0,
-  maxAnnualFee: 700,
-  loungeVisitValue: 25,
+  maxAnnualFee: 1000,
+  loungeVisitValue: 40,
+  loungeGuests: 0,
   ownedCards: [],
+  welcomeOffers: {},
   preferredAirlines: [],
+  avoidedAirlines: [],
 };
 
 export async function getProfile(userId: string): Promise<Profile> {
@@ -127,6 +131,9 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
   };
 }
 
+/** Flight and hotel picks, for checking them against the plan (lib/issues.ts). */
+export const picksOf = (s: SeasonPlan): Picks => ({ flights: s.picks, hotels: s.hotelPicks, stays: s.stays });
+
 /** A typical one-way economy fare for an unpicked leg: distance-based, only to size up cards before picking. */
 export function estimatedFare(leg: Leg) {
   const a = airportByCode(leg.fromAirport);
@@ -146,6 +153,23 @@ export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
         ? { legKey: l.key, date: l.date, price: pick.offer.price, airline: pick.offer.airline, departures: airportsTouched(pick.offer), picked: true }
         : { legKey: l.key, date: l.date, price: estimatedFare(l), airline: null, departures: l.fromAirport ? [l.fromAirport] : [], picked: false };
     });
+}
+
+/** Card-recommendation assumptions from their profile, plus the season's travel spend (flights and hotels). */
+export function cardPrefs(s: SeasonPlan): Prefs {
+  const p = s.profile;
+  const flights = seasonFlights(s);
+  const airlineOptions = (p.preferredAirlines.length ? p.preferredAirlines : MAJOR_AIRLINES).filter((a) => !p.avoidedAirlines.includes(a));
+  return {
+    checkedBags: p.checkedBags,
+    loungeVisitValue: p.loungeVisitValue,
+    maxAnnualFee: p.maxAnnualFee,
+    ownedCards: p.ownedCards,
+    airlineOptions,
+    loungeGuests: p.loungeGuests,
+    welcomeOffers: p.welcomeOffers,
+    seasonSpend: flights.reduce((n, f) => n + f.price, 0) + s.stays.reduce((n, x) => n + stayCost(s, x), 0),
+  };
 }
 
 /** Programs this person sees: seeded ones of their fellowship type, plus any they added themselves. */

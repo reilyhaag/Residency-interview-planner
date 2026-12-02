@@ -88,11 +88,17 @@ export const profiles = pgTable("profiles", {
   maxDriveHours: doublePrecision("max_drive_hours").notNull().default(4),
   checkedBags: integer("checked_bags").notNull().default(0),
   /** Highest annual fee they'd consider for a new card, in dollars. */
-  maxAnnualFee: integer("max_annual_fee").notNull().default(700),
+  maxAnnualFee: integer("max_annual_fee").notNull().default(1000),
   /** What a lounge visit is worth to them, in dollars. */
-  loungeVisitValue: integer("lounge_visit_value").notNull().default(25),
+  loungeVisitValue: integer("lounge_visit_value").notNull().default(40),
+  /** People who'd usually come into lounges with them (0-2): guest rules differ a lot between cards. */
+  loungeGuests: integer("lounge_guests").notNull().default(0),
   ownedCards: jsonb("owned_cards").$type<string[]>().notNull().default([]),
+  /** Welcome offers they've been shown (card id -> points); personalized offers beat the typical ones. */
+  welcomeOffers: jsonb("welcome_offers").$type<Record<string, number>>().notNull().default({}),
   preferredAirlines: jsonb("preferred_airlines").$type<string[]>().notNull().default([]),
+  /** Airlines they won't fly: left out of flight picks and lounge math. */
+  avoidedAirlines: jsonb("avoided_airlines").$type<string[]>().notNull().default([]),
   updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
 });
 

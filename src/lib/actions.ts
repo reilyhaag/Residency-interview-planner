@@ -37,6 +37,8 @@ async function ownInterview(userId: string, id: string) {
 }
 
 // ---------- Home base and preferences ----------
+const airlineCodes = (s: string) => [...new Set(s.toUpperCase().split(/[^A-Z0-9]+/).filter((c) => c.length === 2))];
+
 export async function saveHomeBase(fd: FormData) {
   const user = await requireUser();
   const airport = airportByCode(str(fd, "homeAirport"));
@@ -72,11 +74,18 @@ export async function saveHomeBase(fd: FormData) {
     checkedBags: num("checkedBags", 0, 2, 0),
     maxAnnualFee: num("maxAnnualFee", 0, 2000, DEFAULT_PROFILE.maxAnnualFee),
     loungeVisitValue: num("loungeVisitValue", 0, 200, DEFAULT_PROFILE.loungeVisitValue),
+    loungeGuests: num("loungeGuests", 0, 2, 0),
     ownedCards: fd.getAll("ownedCards").map(String).filter((c) => cardIds.has(c)),
-    preferredAirlines: str(fd, "preferredAirlines")
-      .toUpperCase()
-      .split(/[^A-Z0-9]+/)
-      .filter((c) => c.length === 2),
+    // "offer:<card id>" fields: points they've been shown. Blank means use the typical offer.
+    welcomeOffers: Object.fromEntries(
+      CARDS.flatMap((c) => {
+        const raw = str(fd, `offer:${c.id}`).replace(/[,\s]/g, "");
+        const n = Number(raw);
+        return raw && Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? [[c.id, Math.round(n)]] : [];
+      }),
+    ),
+    preferredAirlines: airlineCodes(str(fd, "preferredAirlines")),
+    avoidedAirlines: airlineCodes(str(fd, "avoidedAirlines")),
     updatedAt: new Date(),
   };
   await db.insert(profiles).values(values).onConflictDoUpdate({ target: profiles.userId, set: values });
@@ -161,6 +170,10 @@ export async function deleteInterview(id: string) {
   const user = await requireUser();
   await ownInterview(user.id, id);
   await db.delete(interviews).where(eq(interviews.id, id));
+  // Picks for legs and stays at this interview go with it. Booked ones stay, so the plan can show them as
+  // "not in your plan" until they're changed with the airline or hotel.
+  await db.delete(flightSelections).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.status, "tentative"), sql`${flightSelections.legKey} like ${`%${id}%`}`));
+  await db.delete(hotelSelections).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.status, "tentative"), sql`${hotelSelections.stayKey} like ${`${id}@%`}`));
   refresh();
   redirect("/interviews");
 }
@@ -270,6 +283,7 @@ export async function clearAllInterviews() {
   const mine = await db.select({ id: interviews.id }).from(interviews).where(eq(interviews.userId, user.id));
   if (mine.length) await db.delete(interviews).where(inArray(interviews.id, mine.map((m) => m.id)));
   await db.delete(flightSelections).where(eq(flightSelections.userId, user.id));
+  await db.delete(hotelSelections).where(eq(hotelSelections.userId, user.id));
   refresh();
 }
 

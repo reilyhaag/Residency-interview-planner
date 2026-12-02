@@ -9,7 +9,7 @@ const PUBLIC_PATHS = ["/login"];
 /**
  * A cheap first gate: page requests without a session cookie go to sign-in before any page code runs.
  * It only checks that a cookie exists. Pages, server actions and API routes still check the session and the
- * person's access themselves (requirePageAccess / assertAccess), so a forged cookie gets no further than before.
+ * person's access themselves (requireUser, and ownInterview for records), so a forged cookie gets no further.
  */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

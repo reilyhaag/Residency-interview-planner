@@ -40,6 +40,12 @@ export function parseAgenda(text: string, today = new Date()): AgendaRow[] {
     }
     let year = p.y;
     const guessed = year == null;
+    // Day must exist in that month ("Feb 30" is not a date). Without a year, allow Feb 29 (checked below).
+    const maxDay = new Date(Date.UTC(year ?? 2028, p.m, 0)).getUTCDate();
+    if (p.d > maxDay) {
+      rows.push({ line: i + 1, raw, date: null, name: raw.trim(), yearGuessed: false });
+      return;
+    }
     if (year == null) {
       if (lastYear != null) year = lastMonth != null && p.m < lastMonth ? lastYear + 1 : lastYear;
       else {
@@ -47,6 +53,11 @@ export function parseAgenda(text: string, today = new Date()): AgendaRow[] {
         const candidate = Date.UTC(t, p.m - 1, p.d);
         year = candidate < Date.UTC(t, today.getUTCMonth(), today.getUTCDate()) ? t + 1 : t;
       }
+    }
+    if (p.d > new Date(Date.UTC(year, p.m, 0)).getUTCDate()) {
+      // Feb 29 in a year that doesn't have one.
+      rows.push({ line: i + 1, raw, date: null, name: raw.trim(), yearGuessed: false });
+      return;
     }
     lastYear = year;
     lastMonth = p.m;

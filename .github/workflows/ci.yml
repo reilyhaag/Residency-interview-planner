@@ -33,7 +33,7 @@ jobs:
           --health-retries 10
 
     env:
-      # Throwaway CI database. The DB tests (*.db.test.ts) create their own databases next to this one.
+      # Throwaway CI database: migrations run against it on every push.
       DATABASE_URL: postgres://planner:planner@localhost:5432/interview_planner
       NEXT_TELEMETRY_DISABLED: "1"
 

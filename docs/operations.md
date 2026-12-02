@@ -63,5 +63,7 @@ disagree. Keep migrations additive while old code is still serving.
 
 - Programs: `src/data/fellowship-programs.json` (id, slug, fellowship type, site, coordinates). Add or fix entries and
   redeploy; nicknames that match pasted names live in `ALIASES` in `src/lib/agenda.ts`.
-- Card terms: `src/lib/cards/catalog.ts`; bump `TERMS_CHECKED` when you review them.
+- Card terms and welcome offers: `src/lib/cards/catalog.ts`; bump `TERMS_CHECKED` when you review them.
+- Lounges: `LOUNGE_SITES` in the same file (airport, where, and which airlines reach it airside); bump
+  `LOUNGES_CHECKED` when you review them.
 - Airports: `src/data/airports.json` from OurAirports (US, scheduled service).

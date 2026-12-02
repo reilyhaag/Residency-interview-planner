@@ -82,3 +82,10 @@ describe("matchProgram", () => {
     // Sharing a city isn't a match.
     expect(m("Naval Medical Center San Diego").kind).toBe("none");
   });});
+
+describe("impossible dates", () => {
+  it("doesn't turn Feb 30 or Feb 29 in a common year into a date", () => {
+    const rows = parseAgenda("Feb 30, 2027 HSS\nFeb 29, 2027 Duke\nFeb 29, 2028 Utah\n4/31/2027 Pitt", new Date("2026-12-01"));
+    expect(rows.map((r) => r.date)).toEqual([null, null, "2028-02-29", null]);
+  });
+});
