@@ -1,0 +1,155 @@
+import "server-only";
+import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
+import { db } from "@/db";
+import { flightSelections, interviewEvents, interviews, profiles, programs, type FlightSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
+import { airportByCode } from "@/lib/geo";
+import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
+import type { SeasonFlight } from "@/lib/cards/recommend";
+import { airportsTouched } from "@/lib/flights/types";
+
+export type Profile = typeof profiles.$inferSelect;
+
+export const DEFAULT_PROFILE: Omit<Profile, "userId" | "updatedAt"> = {
+  homeAirport: null,
+  homeAddress: null,
+  homeLat: null,
+  homeLng: null,
+  cabin: "economy",
+  maxStops: 1,
+  maxDriveHours: 4,
+  checkedBags: 0,
+  maxAnnualFee: 700,
+  loungeVisitValue: 25,
+  ownedCards: [],
+  preferredAirlines: [],
+};
+
+export async function getProfile(userId: string): Promise<Profile> {
+  const [row] = await db.select().from(profiles).where(eq(profiles.userId, userId));
+  return row ?? { userId, updatedAt: new Date(0), ...DEFAULT_PROFILE };
+}
+
+export const homeOf = (p: Profile): Home => ({ airport: p.homeAirport, lat: p.homeLat, lng: p.homeLng, maxDriveHours: p.maxDriveHours });
+
+export type InterviewRow = { interview: Interview; program: Program; events: InterviewEvent[] };
+
+const eventKey = (e: InterviewEvent) => e.date + (e.startTime ?? "");
+
+/** This person's interviews with their program and events, in date order (undated last). */
+export async function listInterviews(userId: string): Promise<InterviewRow[]> {
+  const rows = await db
+    .select({ interview: interviews, program: programs })
+    .from(interviews)
+    .innerJoin(programs, eq(programs.id, interviews.programId))
+    .where(eq(interviews.userId, userId));
+  if (!rows.length) return [];
+  const events = await db
+    .select()
+    .from(interviewEvents)
+    .where(inArray(interviewEvents.interviewId, rows.map((r) => r.interview.id)))
+    .orderBy(asc(interviewEvents.date), asc(interviewEvents.startTime));
+  const byInterview = new Map<string, InterviewEvent[]>();
+  for (const e of events) byInterview.set(e.interviewId, [...(byInterview.get(e.interviewId) ?? []), e]);
+  return rows
+    .map((r) => ({ ...r, events: byInterview.get(r.interview.id) ?? [] }))
+    .sort((a, b) => (a.events[0] ? eventKey(a.events[0]) : "9999").localeCompare(b.events[0] ? eventKey(b.events[0]) : "9999"));
+}
+
+export async function getInterview(userId: string, id: string): Promise<InterviewRow | null> {
+  const [row] = await db
+    .select({ interview: interviews, program: programs })
+    .from(interviews)
+    .innerJoin(programs, eq(programs.id, interviews.programId))
+    .where(and(eq(interviews.id, id), eq(interviews.userId, userId)));
+  if (!row) return null;
+  const events = await db.select().from(interviewEvents).where(eq(interviewEvents.interviewId, id)).orderBy(asc(interviewEvents.date), asc(interviewEvents.startTime));
+  return { ...row, events };
+}
+
+/** Where the interview happens: its own address if set, else the program's hospital. */
+export function toPlanner(r: InterviewRow): PlannerInterview {
+  return {
+    id: r.interview.id,
+    programName: shortName(r.program),
+    city: r.program.city,
+    state: r.program.state,
+    status: r.interview.status,
+    lat: r.interview.lat ?? r.program.lat,
+    lng: r.interview.lng ?? r.program.lng,
+    airport: r.interview.airport,
+    continueFromPrevious: r.interview.continueFromPrevious,
+    events: r.events.map((e) => ({ kind: e.kind, date: e.date, startTime: e.startTime, endTime: e.endTime, inPerson: e.inPerson })),
+  };
+}
+
+/** Program names are long ("Albert Einstein / Montefiore Medical Center"); lists use the part before the slash. */
+export const shortName = (p: Pick<Program, "name">) => p.name.split(" / ")[0].replace(/ \(.*\)$/, "");
+
+export type SeasonPlan = {
+  profile: Profile;
+  rows: InterviewRow[];
+  plan: Plan;
+  legs: Leg[];
+  picks: Map<string, FlightSelection>;
+  hasHome: boolean;
+};
+
+export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
+  const [profile, rows, picks] = await Promise.all([
+    getProfile(userId),
+    listInterviews(userId),
+    db.select().from(flightSelections).where(eq(flightSelections.userId, userId)),
+  ]);
+  const plan = planTrips(rows.map(toPlanner), homeOf(profile));
+  return {
+    profile,
+    rows,
+    plan,
+    legs: plan.trips.flatMap((t) => t.legs),
+    picks: new Map(picks.map((p) => [p.legKey, p])),
+    hasHome: !!airportByCode(profile.homeAirport),
+  };
+}
+
+/** A typical one-way economy fare for an unpicked leg: distance-based, only to size up cards before picking. */
+export function estimatedFare(leg: Leg) {
+  const a = airportByCode(leg.fromAirport);
+  const b = airportByCode(leg.toAirport);
+  if (!a || !b) return 250;
+  const miles = Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos(((a.lat + b.lat) / 2) * (Math.PI / 180))) * 69;
+  return Math.round(Math.min(650, 90 + miles * 0.11));
+}
+
+/** Every flight leg as the card recommender sees it: picked offers, or estimates for legs not picked yet. */
+export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
+  return s.legs
+    .filter((l) => l.mode === "fly")
+    .map((l) => {
+      const pick = s.picks.get(l.key);
+      return pick
+        ? { legKey: l.key, date: l.date, price: pick.offer.price, airline: pick.offer.airline, departures: airportsTouched(pick.offer), picked: true }
+        : { legKey: l.key, date: l.date, price: estimatedFare(l), airline: null, departures: l.fromAirport ? [l.fromAirport] : [], picked: false };
+    });
+}
+
+export async function searchPrograms(userId: string, q: string, limit = 12): Promise<Program[]> {
+  const term = `%${q.trim().replace(/[%_]/g, "")}%`;
+  return db
+    .select()
+    .from(programs)
+    .where(
+      and(
+        or(isNull(programs.createdBy), eq(programs.createdBy, userId)),
+        q.trim() ? or(ilike(programs.name, term), ilike(programs.hospital, term), ilike(programs.city, term), ilike(programs.state, term), ilike(programs.id, term)) : undefined,
+      ),
+    )
+    .orderBy(asc(programs.name))
+    .limit(limit);
+}
+
+/** Programs everyone shares (seeded) plus the ones this person added. */
+export async function visiblePrograms(userId: string): Promise<Program[]> {
+  return db.select().from(programs).where(or(isNull(programs.createdBy), eq(programs.createdBy, userId))).orderBy(asc(programs.name));
+}
+
+export { inPersonEvents };

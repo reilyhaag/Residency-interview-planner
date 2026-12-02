@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {
   // Pin the project root (a stray lockfile in the home directory confuses Turbopack).
   turbopack: { root: process.cwd() },
   poweredByHeader: false,
+  // Next writes an AGENTS.md on `next dev` otherwise; doctor-tracker keeps its repo free of it too.
+  agentRules: false,
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

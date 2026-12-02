@@ -1,0 +1,158 @@
+import "server-only";
+import { z } from "zod";
+import { estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
+import { searchFlights } from "@/lib/flights";
+import { groundOptions } from "@/lib/google/maps";
+import { airportByCode } from "@/lib/geo";
+import { findIssues } from "@/lib/issues";
+import { rankOffers, windowTooShort } from "@/lib/itinerary";
+import { recommendCards } from "@/lib/cards/recommend";
+import { TERMS_CHECKED } from "@/lib/cards/catalog";
+import { localToInstant, tzForState } from "@/lib/timezones";
+
+export type AgentUser = { userId: string; email: string };
+
+type ServerTool<S extends z.ZodType> = {
+  name: string;
+  description: string;
+  schema: S;
+  /** Runs as the signed-in user; must only read their own records. */
+  run: (input: z.infer<S>, user: AgentUser) => Promise<unknown>;
+};
+const tool = <S extends z.ZodType>(t: ServerTool<S>) => t as unknown as ServerTool<z.ZodType>;
+
+export const serverTools = [
+  tool({
+    name: "get_season",
+    description:
+      "The whole plan in one call: home base and travel rules, every trip with its legs (leg key, airports, date, time window, mode, picked flight), drives from home, gaps between interviews, and problems (red-eyes, windows too short, costly gaps). Start here for most questions.",
+    schema: z.object({}),
+    run: async (_, user) => {
+      const s = await getSeasonPlan(user.userId);
+      const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
+      return {
+        home: { airport: s.profile.homeAirport, address: s.profile.homeAddress, maxDriveHours: s.profile.maxDriveHours },
+        trips: s.plan.trips.map((t) => ({
+          trip: t.index + 1,
+          interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, arriveBy: x.arriveBy, freeFrom: x.freeFrom })),
+          legs: t.legs.map((l) => {
+            const pick = s.picks.get(l.key);
+            return {
+              key: l.key,
+              mode: l.mode,
+              from: l.fromAirport,
+              to: l.toAirport,
+              date: l.date,
+              leaveAfter: l.earliestDepart,
+              arriveBy: l.latestArrive,
+              windowTooShort: windowTooShort(l),
+              picked: pick ? { airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.offer.price, status: pick.status } : null,
+              estimatedFare: l.mode === "fly" && !pick ? estimatedFare(l) : undefined,
+            };
+          }),
+        })),
+        drivesFromHome: s.plan.local.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), day: x.firstDate })),
+        gaps: s.plan.gaps.map((g) => ({ beforeInterview: labels.get(g.interviewId), interviewId: g.interviewId, freeDays: g.freeDays, stayOnRoad: g.stayOnRoad, automatic: g.automatic })),
+        problems: findIssues(s.plan, labels).map(({ kind, title, detail }) => ({ kind, title, detail })),
+      };
+    },
+  }),
+  tool({
+    name: "get_interview",
+    description: "One interview: program, hospital, location, status, notes and every event (date, times, in person or virtual).",
+    schema: z.object({ interview_id: z.string() }),
+    run: async ({ interview_id }, user) => {
+      const r = await getInterview(user.userId, interview_id);
+      if (!r) return "Not found.";
+      return {
+        id: r.interview.id,
+        program: r.program.name,
+        hospital: r.program.hospital,
+        city: r.program.city,
+        state: r.program.state,
+        address: r.interview.address,
+        airportOverride: r.interview.airport,
+        status: r.interview.status,
+        notes: r.interview.notes,
+        events: r.events.map((e) => ({ kind: e.kind, title: e.title, date: e.date, start: e.startTime, end: e.endTime, inPerson: e.inPerson, location: e.location })),
+      };
+    },
+  }),
+  tool({
+    name: "search_programs",
+    description: "Search orthopaedic surgery programs by name, hospital, city or state. Returns ids to use when adding interviews.",
+    schema: z.object({ query: z.string() }),
+    run: async ({ query }, user) => (await searchPrograms(user.userId, query, 10)).map((p) => ({ id: p.id, name: p.name, hospital: p.hospital, city: p.city, state: p.state })),
+  }),
+  tool({
+    name: "search_flights",
+    description:
+      "Search one-way flights for a leg of the plan (by leg_key from get_season), optionally from/to a nearby alternate airport or on another date. Returns the best options first, each marked whether it fits the leg's time window, with the full offer to pass to propose_flight.",
+    schema: z.object({
+      leg_key: z.string(),
+      from: z.string().optional().describe("Alternate origin airport code"),
+      to: z.string().optional().describe("Alternate destination airport code"),
+      date: z.string().optional().describe("YYYY-MM-DD, to try another day"),
+    }),
+    run: async ({ leg_key, from, to, date }, user) => {
+      const s = await getSeasonPlan(user.userId);
+      const leg = s.legs.find((l) => l.key === leg_key);
+      if (!leg || !leg.fromAirport || !leg.toAirport) return "No such flying leg. Call get_season for leg keys.";
+      const result = await searchFlights({ from: from ?? leg.fromAirport, to: to ?? leg.toAirport, date: date ?? leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
+      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines).slice(0, 8);
+      return {
+        sampleFares: result.sample,
+        window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
+        offers: ranked.map(({ score: _s, ...o }) => o),
+      };
+    },
+  }),
+  tool({
+    name: "ground_options",
+    description: "Drive, transit and rideshare times and costs between a leg's airports and the interview or home at each end (Google Maps).",
+    schema: z.object({ leg_key: z.string() }),
+    run: async ({ leg_key }, user) => {
+      const s = await getSeasonPlan(user.userId);
+      const leg = s.legs.find((l) => l.key === leg_key);
+      if (!leg) return "No such leg.";
+      const trip = s.plan.trips[leg.tripIndex];
+      const stop = (end: typeof leg.from) => (end.kind === "stop" ? trip.stops.find((x) => x.interviewId === (end as { interviewId: string }).interviewId) : undefined);
+      const home = s.profile.homeLat != null && s.profile.homeLng != null ? { lat: s.profile.homeLat, lng: s.profile.homeLng } : null;
+      const a = airportByCode(leg.fromAirport);
+      const b = airportByCode(leg.toAirport);
+      const fromLoc = stop(leg.from)?.location ?? (leg.from.kind === "home" ? home : null);
+      const toLoc = stop(leg.to)?.location ?? (leg.to.kind === "home" ? home : null);
+      const pick = s.picks.get(leg.key);
+      return {
+        toAirport: a && fromLoc ? await groundOptions(fromLoc, a, { arrive: localToInstant(pick?.offer.departLocal ?? leg.earliestDepart, tzForState(stop(leg.from)?.state ?? a.state)) }) : null,
+        fromAirport: b && toLoc ? await groundOptions(b, toLoc, { depart: localToInstant(pick?.offer.arriveLocal ?? leg.latestArrive, tzForState(stop(leg.to)?.state ?? b.state)) }) : null,
+      };
+    },
+  }),
+  tool({
+    name: "recommend_cards",
+    description: `Score travel credit cards against this season's flights (picked flights, plus estimates for unpicked legs): points, credits, lounge visits at their actual airports, bag savings, minus fees. Card terms last checked ${TERMS_CHECKED}; use web_search to confirm current offers before advising an application.`,
+    schema: z.object({}),
+    run: async (_, user) => {
+      const s = await getSeasonPlan(user.userId);
+      const scores = recommendCards(seasonFlights(s), {
+        checkedBags: s.profile.checkedBags,
+        loungeVisitValue: s.profile.loungeVisitValue,
+        maxAnnualFee: s.profile.maxAnnualFee,
+        ownedCards: s.profile.ownedCards,
+      });
+      return scores.slice(0, 6).map((x) => ({
+        card: x.card.name,
+        annualFee: x.card.annualFee,
+        net: x.net,
+        pointsValue: x.pointsValue,
+        credits: x.creditsValue,
+        loungeVisits: x.loungeVisits.length,
+        bagSavings: x.bagSavings,
+        owned: x.owned,
+        overBudget: x.overBudget,
+        reasons: x.reasons,
+      }));
+    },
+  }),
+];

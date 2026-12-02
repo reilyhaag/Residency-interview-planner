@@ -119,3 +119,11 @@ describe("rankOffers", () => {
     expect(ranked[0].airline).toBe("DL");
   });
 });
+
+describe("unplaced interviews", () => {
+  it("keeps interviews with no location or airport out of trips", () => {
+    const plan = planTrips([iv("hoag", "2027-02-26", { lat: null as unknown as number, lng: null as unknown as number }), iv("bos", "2027-02-19", BOS)], home);
+    expect(plan.unplaced.map((s) => s.interviewId)).toEqual(["hoag"]);
+    expect(plan.trips.flatMap((t) => t.stops.map((s) => s.interviewId))).toEqual(["bos"]);
+  });
+});

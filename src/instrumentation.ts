@@ -10,7 +10,7 @@ export async function register() {
 /**
  * Logs every uncaught server error (pages, route handlers, server actions, proxy) as one JSON line, so Railway's
  * log view shows what failed and where. The digest matches the reference shown on the error page.
- * Request bodies, headers and query strings are left out: they can carry health details or session cookies.
+ * Request bodies, headers and query strings are left out: they can carry personal details or session cookies.
  * An error tracker such as Sentry would hook in here too (see docs/operations.md).
  */
 export const onRequestError: Instrumentation.onRequestError = (err, request, context) => {

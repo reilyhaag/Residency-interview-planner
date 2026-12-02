@@ -46,7 +46,7 @@ export function sampleOffers(s: FlightSearch): FlightOffer[] {
     const departures = [6 * 60 + 5 + ci * 23, 11 * 60 + 40 + ci * 17, 17 * 60 + 15 + ci * 11];
     departures.forEach((dep, di) => {
       const r = (seed >> (ci * 3 + di)) & 0xff;
-      const base = 89 + km * 0.11 + (r % 90) - (direct ? 0 : 35) + (di === 2 ? 25 : 0);
+      const base = 79 + km * 0.06 + (r % 80) - (direct ? 0 : 30) + (di === 2 ? 25 : 0);
       const price = Math.round(Math.max(79, base) * (s.cabin === "business" || s.cabin === "first" ? 3.2 : 1));
       let segments: FlightSegment[];
       if (direct && (s.maxStops ?? 1) >= 0) {

@@ -1,5 +1,5 @@
 import {
-
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -81,8 +81,8 @@ export const profiles = pgTable("profiles", {
   homeLng: doublePrecision("home_lng"),
   cabin: text("cabin").notNull().default("economy"),
   maxStops: integer("max_stops").notNull().default(1),
-  /** Interviews this many days apart (or fewer) are chained into one trip instead of flying home in between. */
-  chainGapDays: integer("chain_gap_days").notNull().default(2),
+  /** Anything within this many hours' drive of home base is driven, not flown. */
+  maxDriveHours: doublePrecision("max_drive_hours").notNull().default(4),
   checkedBags: integer("checked_bags").notNull().default(0),
   /** Highest annual fee they'd consider for a new card, in dollars. */
   maxAnnualFee: integer("max_annual_fee").notNull().default(700),
@@ -115,8 +115,7 @@ export const programs = pgTable(
 );
 export type Program = typeof programs.$inferSelect;
 
-// ---------- Interviews ----------
-export const interviewFormat = pgEnum("interview_format", ["in_person", "virtual"]);
+// ---------- Interviews: one per program, each with any number of events ----------
 export const interviewStatus = pgEnum("interview_status", ["invited", "scheduled", "waitlisted", "completed", "cancelled"]);
 
 export const interviews = pgTable(
@@ -127,21 +126,15 @@ export const interviews = pgTable(
     programId: text("program_id")
       .notNull()
       .references(() => programs.id, { onDelete: "restrict" }),
-    /** Local date of the interview day, YYYY-MM-DD. All times are local to the program. */
-    date: text("date").notNull(),
-    startTime: text("start_time"), // HH:MM
-    endTime: text("end_time"),
-    format: interviewFormat("format").notNull().default("in_person"),
     status: interviewStatus("status").notNull().default("scheduled"),
-    /** Pre-interview dinner / social, local date and time. */
-    socialDate: text("social_date"),
-    socialTime: text("social_time"),
     /** Where to show up, when it isn't the program's main hospital. Geocoded into lat/lng. */
     address: text("address"),
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
     /** IATA code to fly into, when they'd rather not use the nearest airport. */
     airport: text("airport"),
+    /** From the interview before: null = automatic (stay out only for back-to-back days), true = stay out, false = go home. */
+    continueFromPrevious: boolean("continue_from_previous"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
@@ -149,6 +142,29 @@ export const interviews = pgTable(
   (t) => [index("interviews_user_id_idx").on(t.userId)],
 );
 export type Interview = typeof interviews.$inferSelect;
+
+export const eventKind = pgEnum("event_kind", ["interview", "social", "tour", "second_look", "other"]);
+
+/** The interview day, a pre-interview dinner, a tour, a second look. Dates and times are local to the program. */
+export const interviewEvents = pgTable(
+  "interview_events",
+  {
+    id: id(),
+    interviewId: text("interview_id")
+      .notNull()
+      .references(() => interviews.id, { onDelete: "cascade" }),
+    kind: eventKind("kind").notNull().default("interview"),
+    title: text("title"),
+    date: text("date").notNull(), // YYYY-MM-DD
+    startTime: text("start_time"), // HH:MM
+    endTime: text("end_time"),
+    inPerson: boolean("in_person").notNull().default(true),
+    location: text("location"),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [index("interview_events_interview_id_idx").on(t.interviewId)],
+);
+export type InterviewEvent = typeof interviewEvents.$inferSelect;
 
 // ---------- Flight picks: one per itinerary leg ----------
 /**

@@ -1,0 +1,174 @@
+// Parses a pasted interview list ("Thu, Jan 7, 2027<TAB>Hospital for Special Surgery (HSS)") into dated rows,
+// and matches each name to a program. Pure, so it's tested and shared with the browser preview.
+
+export type AgendaRow = { line: number; raw: string; date: string | null; name: string; yearGuessed: boolean };
+
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6,
+  jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+const WEEKDAY = "(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\\.?,?\\s*";
+const pad = (n: number) => n.toString().padStart(2, "0");
+
+/** Date at the start of a line, and the rest. Accepts "Thu, Jan 7, 2027", "Sun, February 28", "1/7/2027", "2027-01-07". */
+function splitDate(line: string): { y?: number; m: number; d: number; rest: string } | null {
+  let m = line.match(new RegExp(`^\\s*(?:${WEEKDAY})?([a-z]{3,9})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s*(\\d{4}))?\\s*[,\\t\\-–—:|]*\\s*(.*)$`, "i"));
+  if (m && MONTHS[m[1].toLowerCase()]) return { y: m[3] ? Number(m[3]) : undefined, m: MONTHS[m[1].toLowerCase()], d: Number(m[2]), rest: m[4] };
+  m = line.match(new RegExp(`^\\s*(?:${WEEKDAY})?(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?\\s*[,\\t\\-–—:|]*\\s*(.*)$`, "i"));
+  if (m) return { y: m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : undefined, m: Number(m[1]), d: Number(m[2]), rest: m[4] };
+  m = line.match(/^\s*(\d{4})-(\d{2})-(\d{2})\s*[,\t\-–—:|]*\s*(.*)$/);
+  if (m) return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]), rest: m[4] };
+  return null;
+}
+
+/**
+ * Rows from pasted text, one per non-empty line. A date with no year takes the year of the row before it (rolling
+ * into the next year when the month goes backwards), else the next time that date comes round after `today`.
+ */
+export function parseAgenda(text: string, today = new Date()): AgendaRow[] {
+  const rows: AgendaRow[] = [];
+  let lastYear: number | undefined;
+  let lastMonth: number | undefined;
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (!raw.trim()) return;
+    const p = splitDate(raw);
+    if (!p || p.m < 1 || p.m > 12 || p.d < 1 || p.d > 31) {
+      rows.push({ line: i + 1, raw, date: null, name: raw.trim(), yearGuessed: false });
+      return;
+    }
+    let year = p.y;
+    const guessed = year == null;
+    if (year == null) {
+      if (lastYear != null) year = lastMonth != null && p.m < lastMonth ? lastYear + 1 : lastYear;
+      else {
+        const t = today.getUTCFullYear();
+        const candidate = Date.UTC(t, p.m - 1, p.d);
+        year = candidate < Date.UTC(t, today.getUTCMonth(), today.getUTCDate()) ? t + 1 : t;
+      }
+    }
+    lastYear = year;
+    lastMonth = p.m;
+    const name = p.rest.replace(/\s+/g, " ").trim();
+    rows.push({ line: i + 1, raw, date: `${year}-${pad(p.m)}-${pad(p.d)}`, name, yearGuessed: guessed });
+  });
+  return rows;
+}
+
+// ---------- Matching names to programs ----------
+export type MatchableProgram = { id: string; name: string; hospital: string | null; city: string; state: string };
+export type Match =
+  | { kind: "matched"; programId: string; score: number; alternatives: string[] }
+  | { kind: "choose"; candidates: string[] }
+  | { kind: "none" };
+
+/** What applicants actually call programs. Keys are normalized names. */
+const ALIASES: Record<string, string> = {
+  hss: "hss",
+  "hospital for special surgery": "hss",
+  pitt: "pitt",
+  upmc: "pitt",
+  ucsf: "ucsf",
+  "uc san francisco": "ucsf",
+  ucla: "ucla",
+  usc: "usc",
+  uchicago: "uchicago",
+  "u chicago": "uchicago",
+  "new mexico": "unm",
+  unm: "unm",
+  umass: "umass",
+  bu: "boston-university",
+  "boston university": "boston-university",
+  "boston children s hospital harvard": "harvard-combined",
+  "boston children s": "harvard-combined",
+  harvard: "harvard-combined",
+  "mass general": "harvard-combined",
+  mgh: "harvard-combined",
+  michigan: "michigan",
+  "u michigan": "michigan",
+  wisconsin: "wisconsin",
+  "uw madison": "wisconsin",
+  utah: "utah",
+  duke: "duke",
+  brown: "brown",
+  stanford: "stanford",
+  columbia: "columbia",
+  cedars: "cedars-sinai",
+  "cedars sinai": "cedars-sinai",
+  "wash u": "washu",
+  washu: "washu",
+  penn: "penn",
+  upenn: "penn",
+  jefferson: "rothman-jefferson",
+  rothman: "rothman-jefferson",
+  hopkins: "johns-hopkins",
+  jhu: "johns-hopkins",
+  mayo: "mayo-rochester",
+  nyu: "nyu-langone",
+  "mount sinai": "mount-sinai",
+  ohsu: "ohsu",
+  ucsd: "ucsd",
+  uci: "uc-irvine",
+  "uc irvine": "uc-irvine",
+  "uc davis": "uc-davis",
+  utsw: "ut-southwestern",
+  "ut southwestern": "ut-southwestern",
+  vandy: "vanderbilt",
+  vanderbilt: "vanderbilt",
+  emory: "emory",
+  "campbell clinic": "campbell-clinic",
+  uw: "uw-seattle",
+  "university of washington": "uw-seattle",
+};
+
+const STOP = new Set(
+  "the of and at for in university univ school college medicine medical center centre hospital hospitals health sciences science orthopaedic orthopaedics orthopedic orthopedics surgery program residency department dept sports institute system clinic foundation".split(
+    " ",
+  ),
+);
+
+export const normalize = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+const tokens = (s: string) => normalize(s).split(" ").filter((t) => t && !STOP.has(t));
+
+/** Parenthesized abbreviations ("(HSS)", "(UCSF)") and the rest. */
+function variants(name: string): string[] {
+  const out = [name];
+  const paren = name.match(/\(([^)]+)\)/);
+  if (paren) out.push(paren[1], name.replace(/\([^)]*\)/, ""));
+  return out.map(normalize).filter(Boolean);
+}
+
+export function matchProgram(name: string, programs: MatchableProgram[]): Match {
+  const ids = new Set(programs.map((p) => p.id));
+  for (const v of variants(name)) {
+    // As typed, then without filler words ("Columbia University" -> "columbia").
+    for (const key of [v, tokens(v).join(" ")]) {
+      const alias = ALIASES[key];
+      if (alias && ids.has(alias)) return { kind: "matched", programId: alias, score: 1, alternatives: [] };
+    }
+  }
+  const want = new Set(variants(name).flatMap((v) => tokens(v)));
+  if (!want.size) return { kind: "none" };
+  const scored = programs
+    .map((p) => {
+      // A program's own city words don't identify it ("Kaiser San Diego" is not "Naval Medical Center San Diego").
+      const place = new Set([...tokens(p.city), ...tokens(p.state)]);
+      const have = new Set([...tokens(p.name), ...tokens(p.hospital ?? ""), ...tokens(p.id.replace(/-/g, " "))].filter((t) => !place.has(t)));
+      const hit = [...want].filter((t) => have.has(t)).length;
+      // Share of the typed words found, nudged by how specific the program's own name is.
+      const score = hit / want.size - (hit ? 0.01 * Math.max(0, have.size - hit) : 0);
+      return { id: p.id, score, hit };
+    })
+    .filter((s) => s.hit > 0)
+    .sort((a, b) => b.score - a.score);
+  if (!scored.length || scored[0].score < 0.5) return { kind: "none" };
+  const close = scored.filter((s) => s.score >= scored[0].score - 0.05);
+  if (close.length > 1) return { kind: "choose", candidates: close.slice(0, 4).map((s) => s.id) };
+  return { kind: "matched", programId: scored[0].id, score: scored[0].score, alternatives: scored.slice(1, 3).map((s) => s.id) };
+}

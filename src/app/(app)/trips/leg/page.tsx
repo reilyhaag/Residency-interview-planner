@@ -1,0 +1,249 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Bus, Car, CarTaxiFront, ExternalLink, Info } from "lucide-react";
+import { requireUser } from "@/auth";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getSeasonPlan, shortName } from "@/lib/data";
+import { searchFlights } from "@/lib/flights";
+import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
+import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/maps";
+import { airportByCode, nearbyAirports } from "@/lib/geo";
+import { rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
+import { localToInstant, tzForState } from "@/lib/timezones";
+import { LOUNGES, NETWORK_LABEL, type LoungeNetwork } from "@/lib/cards/catalog";
+import { fmtDay, fmtTime, money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { PickButton, PickControls } from "./FlightButtons";
+
+const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
+const GROUND_LABEL = { drive: "Drive", transit: "Transit", rideshare: "Rideshare" } as const;
+
+function GroundCard({ title, options }: { title: string; options: GroundOption[] }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">{title}</p>
+      <div className="grid gap-2">
+        {options.map((o) => {
+          const Icon = GROUND_ICON[o.mode];
+          return (
+            <a key={o.mode} href={o.mapsUrl} target="_blank" rel="noreferrer" className="rounded-2xl bg-muted px-3 py-2.5 text-sm hover:bg-accent">
+              <span className="flex items-center gap-2 font-medium">
+                <Icon className="size-4" aria-hidden /> {GROUND_LABEL[o.mode]}
+                <span className="ml-auto font-normal">
+                {o.minutes ? formatDuration(o.minutes) : "—"}
+                {o.miles ? ` · ${o.miles} mi` : ""}
+                {o.mode === "transit" && o.cost != null ? ` · ~${money(o.cost)}` : ""}
+                </span>
+              </span>
+              {o.steps && o.steps.length > 0 && <span className="mt-0.5 block text-xs text-muted-foreground">{o.steps.map((x) => `${x.line} (${x.vehicle})`).join(" → ")}</span>}
+              {o.costNote && <span className="mt-0.5 block text-xs text-muted-foreground">{o.costNote}</span>}
+              {o.estimated && o.mode !== "transit" && <span className="mt-0.5 block text-xs text-muted-foreground">Estimate</span>}
+            </a>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default async function LegPage({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string; all?: string }> }) {
+  const sp = await searchParams;
+  const user = await requireUser();
+  const s = await getSeasonPlan(user.id);
+  const leg = s.legs.find((l) => l.key === sp.key);
+  if (!leg || !leg.fromAirport || !leg.toAirport) notFound();
+  const trip = s.plan.trips[leg.tripIndex];
+  const stopOf = (end: typeof leg.from): Stop | undefined => (end.kind === "stop" ? trip.stops.find((x) => x.interviewId === (end as { interviewId: string }).interviewId) : undefined);
+  const fromStop = stopOf(leg.from);
+  const toStop = stopOf(leg.to);
+  const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
+  const fromName = fromStop ? labels.get(fromStop.interviewId) : "Home";
+  const toName = toStop ? labels.get(toStop.interviewId) : "Home";
+
+  // Alternate airports near each end (e.g. SFO/SJC/OAK), chosen with ?from= / ?to=.
+  const origin = airportByCode(sp.from) ?? airportByCode(leg.fromAirport)!;
+  const dest = airportByCode(sp.to) ?? airportByCode(leg.toAirport)!;
+  const nearOrigin = nearbyAirports(airportByCode(leg.fromAirport)!, 4, 120);
+  const nearDest = nearbyAirports(airportByCode(leg.toAirport)!, 4, 120);
+
+  let result: FlightSearchResult | null = null;
+  let error = false;
+  try {
+    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
+  } catch (e) {
+    console.error("[flights] search failed", e);
+    error = true;
+  }
+  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines) : [];
+  const fitting = ranked.filter((o) => o.fits);
+  const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
+  const pick = s.picks.get(leg.key);
+  const tight = windowTooShort(leg);
+
+  // Ground: from the interview to the departure airport, and from the arrival airport to the next interview.
+  const homeLoc = s.profile.homeLat != null && s.profile.homeLng != null ? { lat: s.profile.homeLat, lng: s.profile.homeLng } : null;
+  const depTz = tzForState(fromStop?.state ?? airportByCode(origin.iata)?.state);
+  const arrTz = tzForState(toStop?.state ?? airportByCode(dest.iata)?.state);
+  const arriveLocal = pick?.offer.arriveLocal ?? leg.latestArrive;
+  const [groundOut, groundIn] = await Promise.all([
+    (fromStop?.location ?? (leg.from.kind === "home" ? homeLoc : null))
+      ? groundOptions(fromStop?.location ?? homeLoc!, origin, { arrive: localToInstant(pick?.offer.departLocal ?? leg.earliestDepart, depTz) }).catch(() => null)
+      : null,
+    (toStop?.location ?? (leg.to.kind === "home" ? homeLoc : null))
+      ? groundOptions(dest, toStop?.location ?? homeLoc!, { depart: localToInstant(arriveLocal, arrTz) }).catch(() => null)
+      : null,
+  ]);
+
+  const lounges = (Object.keys(LOUNGES) as LoungeNetwork[]).filter((n) => LOUNGES[n].includes(origin.iata));
+  const airportChip = (a: { iata: string; km?: number }, which: "from" | "to", selected: boolean) => {
+    const q = new URLSearchParams({ key: leg.key, ...(which === "from" ? { from: a.iata, to: dest.iata } : { from: origin.iata, to: a.iata }) });
+    return (
+      <Link
+        key={a.iata}
+        href={`/trips/leg?${q}`}
+        className={cn("rounded-full border px-3 py-1 text-sm", selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted")}
+        aria-current={selected ? "true" : undefined}
+      >
+        {a.iata}
+      </Link>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
+        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href={`/trips#trip-${leg.tripIndex + 1}`}>Trip {leg.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
+        <span className="text-foreground">Flight</span>
+      </nav>
+      <div>
+        <p className="text-sm text-muted-foreground">
+          {fromName} → {toName} · {fmtDay(leg.date)}
+        </p>
+        <h1 className="mt-1 text-3xl font-normal tracking-tight">
+          {origin.city} ({origin.iata}) → {dest.city} ({dest.iata})
+        </h1>
+      </div>
+
+      <section className="hero-wash flex flex-wrap gap-6 rounded-3xl border p-5 text-sm">
+        <div>
+          <p className="text-muted-foreground">Leave after</p>
+          <p className="text-2xl font-light">{fmtTime(leg.earliestDepart)}</p>
+          <p className="text-muted-foreground">{fromStop ? `${fromName} ends, plus 2 h to the airport` : fmtDay(leg.earliestDepart)}</p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Arrive by</p>
+          <p className="text-2xl font-light">{fmtTime(leg.latestArrive)}</p>
+          <p className="text-muted-foreground">{toStop ? `90 min before ${toName}'s first event, or the night before` : "Home the same day"}</p>
+        </div>
+        {tight && (
+          <p role="alert" className="flex max-w-md items-start gap-2 rounded-2xl bg-card p-3 text-status-warning-foreground">
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+            This window is shorter than the flight. Look at red-eyes (show flights outside the window), leaving the interview early, or moving a date.
+          </p>
+        )}
+      </section>
+
+      {pick && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="font-medium">Your pick</CardTitle>
+            <CardAction>
+              <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Tentative"}</Badge>
+            </CardAction>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-4">
+            <div className="flex-1">
+              <p className="text-lg">
+                {fmtTime(pick.offer.departLocal)} → {fmtTime(pick.offer.arriveLocal)} · {money(pick.offer.price)}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {pick.offer.from} → {pick.offer.to}
+              </p>
+            </div>
+            <PickControls legKey={leg.key} booked={pick.status === "booked"} />
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="flex flex-wrap items-start gap-5">
+        <Card className="min-w-0 flex-[999_1_36rem] gap-0 py-0">
+          <CardHeader className="py-4">
+            <CardTitle className="font-medium">
+              {shown.length} flight{shown.length === 1 ? "" : "s"}
+              {!sp.all && fitting.length > 0 ? " that fit" : ""}
+            </CardTitle>
+            <CardDescription className="flex flex-wrap items-center gap-2">
+              From {nearOrigin.map((a) => airportChip(a, "from", a.iata === origin.iata))} to {nearDest.map((a) => airportChip(a, "to", a.iata === dest.iata))}
+            </CardDescription>
+            <CardAction>
+              <Link href={`/trips/leg?${new URLSearchParams({ key: leg.key, from: origin.iata, to: dest.iata, ...(sp.all ? {} : { all: "1" }) })}`} className="text-sm underline">
+                {sp.all ? "Only ones that fit" : "Show all"}
+              </Link>
+            </CardAction>
+          </CardHeader>
+          {result?.sample && (
+            <p className="border-t bg-status-warning/50 px-6 py-2 text-sm text-status-warning-foreground">Sample fares for trying the app. Add a Duffel key for real prices.</p>
+          )}
+          {error && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
+          <ul>
+            {shown.map((o) => (
+              <li key={o.id} className={cn("flex flex-wrap items-center gap-4 border-t px-6 py-3.5", !o.fits && "bg-muted/40")}>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="text-lg">
+                      {fmtTime(o.departLocal)} → {fmtTime(o.arriveLocal)}
+                      {o.arriveLocal.slice(0, 10) > o.departLocal.slice(0, 10) && <sup className="text-xs text-muted-foreground"> +1</sup>}
+                    </span>
+                    {!o.fits && <Badge variant="warning">Outside window</Badge>}
+                    {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {o.airlineName} · {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop (${o.segments.slice(0, -1).map((x) => x.to).join(", ")})` : "nonstop"} · {formatDuration(o.durationMin)}
+                    {o.checkedBagsIncluded ? ` · ${o.checkedBagsIncluded} bag included` : ""}
+                  </p>
+                </div>
+                <span className="text-xl font-light tabular-nums">{money(o.price)}</span>
+                <PickButton legKey={leg.key} offer={o} current={pick?.offer.id === o.id} />
+              </li>
+            ))}
+          </ul>
+          <p className="flex flex-wrap gap-3 border-t px-6 py-3 text-sm text-muted-foreground">
+            Book on the airline&apos;s site to earn miles and card points. Compare:
+            {result?.links.map((l) => (
+              <a key={l.label} href={l.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
+                {l.label} <ExternalLink className="size-3" aria-hidden />
+              </a>
+            ))}
+            <span>Southwest only sells on southwest.com.</span>
+          </p>
+        </Card>
+
+        <aside className="min-w-0 flex-[1_1_20rem] space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="font-medium">Getting to and from the airport</CardTitle>
+              {!hasGoogleMaps() && <CardDescription>Estimates. Add a Google Maps key for real drive and transit times.</CardDescription>}
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {groundOut && <GroundCard title={`${fromName} → ${origin.iata}`} options={groundOut} />}
+              {groundIn && <GroundCard title={`${dest.iata} → ${toName}`} options={groundIn} />}
+              {!groundOut && !groundIn && <p className="text-sm text-muted-foreground">Set locations to see ground options.</p>}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="font-medium">Lounges at {origin.iata}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-1 text-sm">
+              {lounges.length ? lounges.map((n) => <p key={n}>{NETWORK_LABEL[n]}</p>) : <p className="text-muted-foreground">No major card or airline lounges we know of. Priority Pass may have one.</p>}
+              <Link href="/cards" className="mt-2 inline-block font-medium text-chart-1 hover:underline">
+                Which card gets you in →
+              </Link>
+            </CardContent>
+          </Card>
+        </aside>
+      </div>
+    </div>
+  );
+}

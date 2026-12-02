@@ -1,0 +1,62 @@
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { APIProvider, Map, Marker, useMap } from "@vis.gl/react-google-maps";
+import { bounds, COLORS, type MapProps } from "./types";
+
+function Overlays({ points, routes = [] }: MapProps) {
+  const map = useMap();
+  useEffect(() => {
+    if (!map || typeof google === "undefined") return;
+    const lines = routes.map(
+      (r) =>
+        new google.maps.Polyline({
+          map,
+          path: [r.from, r.to],
+          geodesic: r.mode === "fly",
+          strokeColor: r.warn ? COLORS.warn : r.highlight ? COLORS.route : r.mode === "drive" ? COLORS.local : COLORS.routeMuted,
+          strokeOpacity: r.mode === "drive" ? 0 : 0.85,
+          strokeWeight: r.highlight ? 3.5 : 2,
+          // Drives are dotted.
+          icons: r.mode === "drive" ? [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, scale: 3 }, offset: "0", repeat: "12px" }] : undefined,
+        }),
+    );
+    if (points.length > 1) {
+      const b = bounds(points);
+      map.fitBounds(b, 48);
+    } else if (points.length === 1) {
+      map.setCenter(points[0]);
+      map.setZoom(11);
+    }
+    return () => lines.forEach((l) => l.setMap(null));
+  }, [map, points, routes]);
+  return null;
+}
+
+export function GoogleSeasonMap({ apiKey, ...props }: MapProps & { apiKey: string }) {
+  const router = useRouter();
+  return (
+    <APIProvider apiKey={apiKey}>
+      <Map defaultCenter={{ lat: 38.5, lng: -96 }} defaultZoom={4} gestureHandling="cooperative" disableDefaultUI zoomControl className="size-full">
+        {props.points.map((p) => (
+          <Marker
+            key={p.id}
+            position={p}
+            title={p.sub ? `${p.label} · ${p.sub}` : p.label}
+            onClick={() => p.href && router.push(p.href)}
+            icon={{
+              path: 0, // google.maps.SymbolPath.CIRCLE
+              scale: p.kind === "home" ? 8 : 6,
+              fillColor: p.kind === "home" ? COLORS.home : p.kind === "local" ? COLORS.local : p.kind === "program" ? COLORS.program : "#FFFFFF",
+              fillOpacity: 1,
+              strokeColor: COLORS.home,
+              strokeWeight: 2,
+            }}
+          />
+        ))}
+        <Overlays {...props} />
+      </Map>
+    </APIProvider>
+  );
+}

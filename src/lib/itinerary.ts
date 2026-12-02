@@ -79,8 +79,11 @@ export type Gap = {
 };
 
 export type Trip = { index: number; stops: Stop[]; legs: Leg[]; start: string; end: string };
-/** trips: away from home; gaps: each break between interviews and whether they stay out; local: drives from home. */
-export type Plan = { trips: Trip[]; gaps: Gap[]; local: Stop[] };
+/**
+ * trips: away from home; gaps: each break between interviews and whether they stay out; local: drives from home;
+ * unplaced: in-person interviews with no location or airport yet, so they can't be routed.
+ */
+export type Plan = { trips: Trip[]; gaps: Gap[]; local: Stop[]; unplaced: Stop[] };
 
 export const DEFAULT_MAX_DRIVE_HOURS = 4;
 
@@ -169,8 +172,13 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
   // said otherwise for that gap.
   const groups: Stop[][] = [];
   const gaps: Gap[] = [];
+  const unplaced: Stop[] = [];
   list.forEach((iv, n) => {
     const s = toStop(iv, home);
+    if (!s.location && !s.airport) {
+      unplaced.push(s);
+      return;
+    }
     const g = groups.at(-1);
     const prev = g?.at(-1);
     if (!g || !prev) {
@@ -261,7 +269,7 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
 
     trips.push({ index: tripIndex, stops: group, legs, start: legs[0].date, end: legs.at(-1)!.date });
   }
-  return { trips, gaps, local };
+  return { trips, gaps, local, unplaced };
 }
 
 /**
