@@ -31,7 +31,7 @@ means the helper says it isn't available.
 | --- | --- |
 | `npm run dev` | Dev server on http://localhost:3000 |
 | `npm run typecheck` | TypeScript check |
-| `npm test` | Vitest: trip planner, agenda parser and matcher, card recommender and lounges, issues, calendar |
+| `npm test` | Vitest: trip planner, agenda parser and matcher, card recommender and lounges, issues, calendar, CSP; with `DATABASE_URL`, authorization tests on a throwaway database |
 | `npm run db:generate` | Generate a migration in `drizzle/` from `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations and seed programs from `src/data/fellowship-programs.json` |
 | `npm run build` / `npm start` | Production build; `start` migrates first, then serves |
@@ -51,8 +51,9 @@ means the helper says it isn't available.
 - `src/lib/calendar.ts` and `/api/calendar`: the season as an .ics file.
 - `src/lib/agent/`: the Claude helper, ported from doctor-tracker (CopilotKit + Messages API loop, stored
   transcripts, compaction), with travel tools.
-- `src/data/`: airports (OurAirports, public domain) and the curated fellowship list (only sports medicine has a
-  program list so far; other types in `src/lib/fellowships.ts` search hospitals on Google Maps). There's no public fellowship directory API, so programs are maintained by hand;
+- `src/data/`: airports (OurAirports, public domain) and the curated fellowship list: all nine types in
+  `src/lib/fellowships.ts` (sports medicine, hand, spine, adult reconstruction, trauma, pediatrics, foot & ankle,
+  shoulder & elbow, oncology), broad but not complete. There's no public fellowship directory API, so programs are maintained by hand;
   anything missing is found on Google Places.
 
 ## Deploying

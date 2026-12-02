@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import programs from "@/data/fellowship-programs.json";
+import allPrograms from "@/data/fellowship-programs.json";
 import { matchProgram } from "./agenda";
 import { cleanCell, findTimes, parseAgendaTable, parseSocial } from "./agenda-table";
+
+// The app matches against one fellowship type's programs at a time; slugs repeat across types.
+const programs = allPrograms.filter((p) => p.type === "sports_medicine");
 
 // The schedule exactly as pasted from a spreadsheet (tabs between cells, Gmail's Google Maps links, a clipped header).
 const PASTE = [
