@@ -1,7 +1,6 @@
 /**
- * A small in-memory sliding-window limiter. The app runs as one Railway instance, so process memory is enough;
- * counts reset on a restart or redeploy, which is fine for slowing down email floods. With more than one
- * instance this would need a shared store (a Postgres table).
+ * A small in-memory sliding-window limiter, for fast first checks. Counts reset on a restart; the limits that
+ * must hold across restarts and instances are in Postgres (lib/usage.ts).
  */
 export class RateLimiter {
   private hits = new Map<string, number[]>();
@@ -49,9 +48,12 @@ export function clientIp(headers: Headers): string {
   return hops.at(-1) ?? "unknown";
 }
 
-/** One sign-in email per address per minute, and a few per IP. */
+/**
+ * A cheap first gate before the durable limits in lib/usage.ts: one sign-in email per address per minute, and a
+ * burst limit per IP. Generous per IP, since a hospital network puts many residents behind one address.
+ */
 const perEmail = new RateLimiter(1, 60_000);
-const perIp = new RateLimiter(10, 15 * 60_000);
+const perIp = new RateLimiter(20, 15 * 60_000);
 
 /** Whether to send a sign-in link now. Callers show the same "Check your email" screen either way. */
 export function allowSignInEmail(email: string, headers: Headers): boolean {

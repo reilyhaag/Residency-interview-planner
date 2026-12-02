@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import programs from "@/data/fellowship-programs.json";
+import allPrograms from "@/data/fellowship-programs.json";
 import { matchProgram, parseAgenda } from "./agenda";
+
+// The app matches against one fellowship type's programs at a time; slugs repeat across types.
+const programs = allPrograms.filter((p) => p.type === "sports_medicine");
 
 const PASTED = `Thu, Jan 7, 2027	Hospital for Special Surgery (HSS)
 
@@ -81,4 +84,16 @@ describe("matchProgram", () => {
     expect(m("Naval Medical Center Portsmouth").kind).toBe("none");
     // Sharing a city isn't a match.
     expect(m("Naval Medical Center San Diego").kind).toBe("none");
+  });
+  it("matches within another fellowship type's list", () => {
+    const hand = allPrograms.filter((p) => p.type === "hand");
+    expect(matchProgram("HSS", hand)).toMatchObject({ kind: "matched", programId: "hand-hss" });
+    expect(matchProgram("Philadelphia Hand Center", hand)).toMatchObject({ kind: "matched", programId: "hand-phila-hand" });
   });});
+
+describe("impossible dates", () => {
+  it("doesn't turn Feb 30 or Feb 29 in a common year into a date", () => {
+    const rows = parseAgenda("Feb 30, 2027 HSS\nFeb 29, 2027 Duke\nFeb 29, 2028 Utah\n4/31/2027 Pitt", new Date("2026-12-01"));
+    expect(rows.map((r) => r.date)).toEqual([null, null, "2028-02-29", null]);
+  });
+});

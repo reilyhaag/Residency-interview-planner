@@ -4,7 +4,10 @@ Plans travel for orthopaedic surgery fellowship interview season (for residents 
 fellowship type, paste your interview list; the app finds each program, works out trips from your home base (drives for anything close, staying on the road for back-to-back
 days, going home when there's a free day), searches flights for each leg (Google Flights via SerpApi; search only, you book on the airline's site) against
 the time you're actually free,
-shows drive / transit / rideshare options at each airport, and recommends a credit card from the flights you pick.
+shows drive / transit / rideshare options at each airport (and a rental car when a trip has a drive in the middle),
+flags overlapping interviews and picks the plan has moved away from, exports the season to your calendar (.ics), and
+recommends a credit card from the flights you pick: welcome offers, credits you'd use, and the lounges you can actually
+reach at each airport, by terminal and airline. Interview dates are treated as fixed: the planner never suggests moving one.
 A Claude helper can look across all of it and put flights in front of you to pick.
 
 Next.js 16, shadcn/ui, Drizzle ORM and Postgres, deployed on Railway. Same setup as doctor-tracker.
@@ -28,7 +31,7 @@ means the helper says it isn't available.
 | --- | --- |
 | `npm run dev` | Dev server on http://localhost:3000 |
 | `npm run typecheck` | TypeScript check |
-| `npm test` | Vitest: trip planner, agenda parser and matcher, card recommender, issues |
+| `npm test` | Vitest: trip planner, agenda parser and matcher, card recommender and lounges, issues, calendar, CSP; with `DATABASE_URL`, authorization tests on a throwaway database |
 | `npm run db:generate` | Generate a migration in `drizzle/` from `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations and seed programs from `src/data/fellowship-programs.json` |
 | `npm run build` / `npm start` | Production build; `start` migrates first, then serves |
@@ -41,11 +44,16 @@ means the helper says it isn't available.
 - `src/lib/flights/`: Google Flights via SerpApi (or Duffel), cached 6 hours; sample fares without a key; plus
   Google Flights / Kayak links.
 - `src/lib/google/maps.ts`: Routes API (drive and transit), Geocoding, Places (hospitals). Cached in `api_cache`.
-- `src/lib/cards/`: card catalog (terms dated in `TERMS_CHECKED`) and the season recommender.
+- `src/lib/cards/`: card catalog (terms dated in `TERMS_CHECKED`; welcome offers; lounges by airport, terminal and the
+  airlines that reach them, dated in `LOUNGES_CHECKED`) and the season recommender.
+- `src/lib/issues.ts`: what needs a look (overlaps, red-eyes, too-tight legs, costly gaps, stale picks). Never
+  suggests moving an interview date.
+- `src/lib/calendar.ts` and `/api/calendar`: the season as an .ics file.
 - `src/lib/agent/`: the Claude helper, ported from doctor-tracker (CopilotKit + Messages API loop, stored
   transcripts, compaction), with travel tools.
-- `src/data/`: airports (OurAirports, public domain) and the curated fellowship list (sports medicine so far; types
-  in `src/lib/fellowships.ts`). There's no public fellowship directory API, so programs are maintained by hand;
+- `src/data/`: airports (OurAirports, public domain) and the curated fellowship list: all nine types in
+  `src/lib/fellowships.ts` (sports medicine, hand, spine, adult reconstruction, trauma, pediatrics, foot & ankle,
+  shoulder & elbow, oncology), broad but not complete. There's no public fellowship directory API, so programs are maintained by hand;
   anything missing is found on Google Places.
 
 ## Deploying

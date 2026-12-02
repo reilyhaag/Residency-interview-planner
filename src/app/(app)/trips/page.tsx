@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { Car } from "lucide-react";
+import { BedDouble, Car, Plane } from "lucide-react";
 import { requireUser } from "@/auth";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { getSeasonPlan, shortName } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
-import { fmtHours, fmtRange } from "@/lib/format";
+import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
 import { GapButton } from "./GapButton";
 import { TripCard } from "./TripCard";
+import { RemovePickButton } from "./RemovePickButton";
 
 export default async function TripsPage() {
   const user = await requireUser();
@@ -15,6 +17,11 @@ export default async function TripsPage() {
   const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
   const gapBefore = new Map(s.plan.gaps.map((g) => [g.interviewId, g]));
   const map = seasonMapData(s);
+  // Picks saved under a leg or stay the plan no longer has (an interview added, removed or regrouped).
+  const legKeys = new Set(s.legs.filter((l) => l.mode === "fly").map((l) => l.key));
+  const stayKeys = new Set(s.stays.map((x) => x.key));
+  const strayFlights = [...s.picks.values()].filter((p) => !legKeys.has(p.legKey));
+  const strayHotels = [...s.hotelPicks.values()].filter((h) => !stayKeys.has(h.stayKey));
 
   return (
     <div className="space-y-5">
@@ -24,6 +31,9 @@ export default async function TripsPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-3xl font-normal tracking-tight">Trips</h1>
         <p className="text-sm text-muted-foreground">
+          <a href="/api/calendar" className="mr-3 font-medium text-chart-1 hover:underline">
+            Add to calendar (.ics)
+          </a>
           From {s.profile.homeAirport ?? "home (not set)"} · drive anything under {fmtHours(s.profile.maxDriveHours)} ·{" "}
           <Link href="/settings" className="underline">
             change
@@ -63,6 +73,50 @@ export default async function TripsPage() {
           </section>
         );
       })}
+
+      {(strayFlights.length > 0 || strayHotels.length > 0) && (
+        <Card id="not-in-plan" className="scroll-mt-6 gap-0 py-0">
+          <CardHeader className="py-4">
+            <CardTitle className="font-medium">Picks no longer in your plan</CardTitle>
+          </CardHeader>
+          <p className="px-6 pb-3 text-sm text-muted-foreground">
+            Your interviews changed, so these flights and hotels don&apos;t match a leg or stay anymore. If you booked one you won&apos;t use, change or cancel it with the airline or
+            hotel first.
+          </p>
+          <ul>
+            {strayFlights.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 border-t px-6 py-3">
+                <Plane className="size-4 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="font-medium">
+                    {p.offer.from} → {p.offer.to}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {p.offer.airlineName} {p.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtDay(p.offer.departLocal)} {fmtTime(p.offer.departLocal)} · {money(p.offer.price)}
+                  </span>
+                </span>
+                <Badge variant={p.status === "booked" ? "warning" : "info"}>{p.status === "booked" ? "Booked" : "Picked"}</Badge>
+                <RemovePickButton kind="flight" pickKey={p.legKey} />
+              </li>
+            ))}
+            {strayHotels.map((h) => (
+              <li key={h.id} className="flex flex-wrap items-center gap-3 border-t px-6 py-3">
+                <BedDouble className="size-4 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="font-medium">{h.hotel.name}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {fmtDay(h.checkIn)} → {fmtDay(h.checkOut)}
+                  </span>
+                </span>
+                <Badge variant={h.status === "booked" ? "warning" : "info"}>{h.status === "booked" ? "Booked" : "Picked"}</Badge>
+                <RemovePickButton kind="hotel" pickKey={h.stayKey} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {s.plan.local.length > 0 && (
         <Card className="gap-0 py-0">

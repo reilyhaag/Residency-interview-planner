@@ -13,9 +13,10 @@ import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/ma
 import { airportByCode, nearbyAirports } from "@/lib/geo";
 import { rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
 import { localToInstant, tzForState } from "@/lib/timezones";
-import { LOUNGES, NETWORK_LABEL, type LoungeNetwork } from "@/lib/cards/catalog";
+import { LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls } from "./FlightButtons";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
@@ -64,20 +65,25 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const toName = toStop ? labels.get(toStop.interviewId) : "Home";
 
   // Alternate airports near each end (e.g. SFO/SJC/OAK), chosen with ?from= / ?to=.
-  const origin = airportByCode(sp.from) ?? airportByCode(leg.fromAirport)!;
-  const dest = airportByCode(sp.to) ?? airportByCode(leg.toAirport)!;
   const nearOrigin = nearbyAirports(airportByCode(leg.fromAirport)!, 4, 120);
   const nearDest = nearbyAirports(airportByCode(leg.toAirport)!, 4, 120);
+  // Only the alternates offered below (each one is a paid search).
+  const pickFrom = (code: string | undefined, near: { iata: string }[], dflt: string) => airportByCode(near.some((a) => a.iata === code?.toUpperCase()) ? code : dflt)!;
+  const origin = pickFrom(sp.from, nearOrigin, leg.fromAirport!);
+  const dest = pickFrom(sp.to, nearDest, leg.toAirport!);
 
   let result: FlightSearchResult | null = null;
-  let error = false;
+  let error: "failed" | "limit" | null = null;
   try {
-    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
+    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops }, user.id);
   } catch (e) {
-    console.error("[flights] search failed", e);
-    error = true;
+    if (e instanceof UsageLimitError) error = "limit";
+    else {
+      console.error("[flights] search failed", e);
+      error = "failed";
+    }
   }
-  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines) : [];
+  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
   const fitting = ranked.filter((o) => o.fits);
   const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
   const pick = s.picks.get(leg.key);
@@ -119,7 +125,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
     ...(toLoc ? [{ from: dest, to: toLoc, mode: "drive" as const }] : []),
   ];
 
-  const lounges = (Object.keys(LOUNGES) as LoungeNetwork[]).filter((n) => LOUNGES[n].includes(origin.iata));
+  const lounges = LOUNGE_SITES.filter((x) => x.airport === origin.iata);
   const airportChip = (a: { iata: string; km?: number }, which: "from" | "to", selected: boolean) => {
     const q = new URLSearchParams({ key: leg.key, ...(which === "from" ? { from: a.iata, to: dest.iata } : { from: origin.iata, to: a.iata }) });
     return (
@@ -221,7 +227,8 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           {result?.sample && (
             <p className="border-t bg-status-warning/50 px-6 py-2 text-sm text-status-warning-foreground">Sample fares for trying the app. Add a SerpApi key for real Google Flights results.</p>
           )}
-          {error && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
+          {error === "failed" && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
+          {error === "limit" && <p className="border-t px-6 py-4 text-sm text-destructive">You&apos;ve reached today&apos;s limit of new flight searches. Searches you&apos;ve already run still work; use the links below for anything else.</p>}
           <ul>
             {shown.map((o) => (
               <li key={o.id} className={cn("flex flex-wrap items-center gap-4 border-t px-6 py-3.5", !o.fits && "bg-muted/40")}>
@@ -233,6 +240,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     </span>
                     {!o.fits && <Badge variant="warning">Outside window</Badge>}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
+                    {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {o.airlineName} · {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop (${o.segments.slice(0, -1).map((x) => x.to).join(", ")})` : "nonstop"} · {formatDuration(o.durationMin)}
@@ -272,7 +280,24 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               <CardTitle className="font-medium">Lounges at {origin.iata}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">
-              {lounges.length ? lounges.map((n) => <p key={n}>{NETWORK_LABEL[n]}</p>) : <p className="text-muted-foreground">No major card or airline lounges we know of. Priority Pass may have one.</p>}
+              {lounges.length ? (
+                <ul className="space-y-1.5">
+                  {lounges.map((x) => {
+                    const ok = pick ? reachable(x, pick.offer.airline) : null;
+                    return (
+                      <li key={`${x.network}-${x.where ?? ""}`}>
+                        <span className={cn(ok === false && "text-muted-foreground line-through")}>{NETWORK_LABEL[x.network]}</span>
+                        <span className="text-muted-foreground">
+                          {x.where ? ` · ${x.where}` : ""} · {reachNote(x)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">No card or airline lounges we know of here.</p>
+              )}
+              {pick && lounges.length > 0 && <p className="text-xs text-muted-foreground">Crossed out: your picked flight can&apos;t reach it.</p>}
               <Link href="/cards" className="mt-2 inline-block font-medium text-chart-1 hover:underline">
                 Which card gets you in →
               </Link>

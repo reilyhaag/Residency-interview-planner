@@ -1,15 +1,16 @@
 import "server-only";
 import { z } from "zod";
-import { costOf, estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
+import { cardPrefs, costOf, estimatedFare, getInterview, getSeasonPlan, picksOf, searchPrograms, seasonFlights, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
 import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { searchFlights } from "@/lib/flights";
 import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
-import { airportByCode } from "@/lib/geo";
+import { airportByCode, distanceKm } from "@/lib/geo";
+import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
-import { rankOffers, windowTooShort } from "@/lib/itinerary";
-import { recommendCards } from "@/lib/cards/recommend";
-import { TERMS_CHECKED } from "@/lib/cards/catalog";
+import { daysBetween, rankOffers, windowTooShort } from "@/lib/itinerary";
+import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
+import { LOUNGES_CHECKED, TERMS_CHECKED } from "@/lib/cards/catalog";
 import { localToInstant, tzForState } from "@/lib/timezones";
 
 export type AgentUser = { userId: string; email: string };
@@ -64,7 +65,7 @@ export const serverTools = [
         })),
         drivesFromHome: s.plan.local.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), day: x.firstDate })),
         gaps: s.plan.gaps.map((g) => ({ beforeInterview: labels.get(g.interviewId), interviewId: g.interviewId, freeDays: g.freeDays, stayOnRoad: g.stayOnRoad, automatic: g.automatic })),
-        problems: findIssues(s.plan, labels).map(({ kind, title, detail }) => ({ kind, title, detail })),
+        problems: findIssues(s.plan, labels, picksOf(s)).map(({ kind, title, detail }) => ({ kind, title, detail })),
       };
     },
   }),
@@ -120,8 +121,24 @@ export const serverTools = [
       const s = await getSeasonPlan(user.userId);
       const leg = s.legs.find((l) => l.key === leg_key);
       if (!leg || !leg.fromAirport || !leg.toAirport) return "No such flying leg. Call get_season for leg keys.";
-      const result = await searchFlights({ from: from ?? leg.fromAirport, to: to ?? leg.toAirport, date: date ?? leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
-      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines).slice(0, 8);
+      const near = (code: string | undefined, base: string) => {
+        if (!code) return base;
+        const a = airportByCode(code);
+        const b = airportByCode(base);
+        return a && b && distanceKm(a, b) <= 200 ? a.iata : null;
+      };
+      const f = near(from, leg.fromAirport);
+      const t = near(to, leg.toAirport);
+      if (!f || !t) return "Alternate airports must be within about 120 miles of the leg's own.";
+      if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Math.abs(daysBetween(leg.date, date)) > 2)) return "Other days must be within two days of the leg's date.";
+      let result;
+      try {
+        result = await searchFlights({ from: f, to: t, date: date ?? leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops }, user.userId);
+      } catch (e) {
+        if (e instanceof UsageLimitError) return "Today's limit of new flight searches is used up. Searches already run still work; say so and suggest the Google Flights links on the leg page.";
+        throw e;
+      }
+      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines).slice(0, 8);
       return {
         sampleFares: result.sample,
         window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
@@ -143,7 +160,13 @@ export const serverTools = [
       if (!stay) return "No such stay. Call without stay_key to list them.";
       const row = s.rows.find((r) => r.interview.id === stay.interviewId)!;
       const place = row.interview.address || [row.program.hospital ?? row.program.name, row.program.city, row.program.state].filter(Boolean).join(", ");
-      const result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut });
+      let result;
+      try {
+        result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut }, user.userId);
+      } catch (e) {
+        if (e instanceof UsageLimitError) return "Today's limit of new hotel searches is used up. Say so; searches already run still work.";
+        throw e;
+      }
       return { stay: { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, nights: stay.nights, near: place }, sample: result.sample, hotels: rankHotels(result.hotels).slice(0, 8) };
     },
   }),
@@ -171,32 +194,34 @@ export const serverTools = [
   }),
   tool({
     name: "recommend_cards",
-    description: `Score travel credit cards against this season's flights (picked flights, plus estimates for unpicked legs): points, credits, lounge visits at their actual airports, bag savings, minus fees. Card terms last checked ${TERMS_CHECKED}; use web_search to confirm current offers before advising an application.`,
+    description: `Score travel credit cards against this season's flights (picked flights, plus estimates for unpicked legs): welcome offers, points, credits they'd use, lounge visits at their actual airports (by terminal and airline, Priority Pass included, Sky Club caps), guests, bag savings, minus fees; plus every lounge at each airport they'll wait in. Card terms last checked ${TERMS_CHECKED}; use web_search to confirm current offers before advising an application.`,
     schema: z.object({}),
     run: async (_, user) => {
       const s = await getSeasonPlan(user.userId);
-      const scores = recommendCards(seasonFlights(s), {
-        checkedBags: s.profile.checkedBags,
-        loungeVisitValue: s.profile.loungeVisitValue,
-        maxAnnualFee: s.profile.maxAnnualFee,
-        ownedCards: s.profile.ownedCards,
-        hotelSpend: costOf(s).hotels,
-      });
-      return scores.slice(0, 6).map((x) => ({
+      const flights = seasonFlights(s);
+      const scores = recommendCards(flights, cardPrefs(s));
+      const cards = scores.slice(0, 6).map((x) => ({
         card: x.card.name,
         annualFee: x.card.annualFee,
         firstYearNet: x.net,
         laterYearsNet: x.ongoingNet,
-        welcomeBonus: x.card.welcomeBonus ?? null,
-        welcomeBonusValue: x.bonusValue,
         pointsValue: x.pointsValue,
+        welcomeOffer: x.welcomeValue,
         credits: x.creditsValue,
-        loungeVisits: x.loungeVisits.length,
+        loungeVisits: x.loungeVisits.map((v) => ({ airport: v.airport, date: v.date, lounge: v.label, where: v.where, reach: v.reach })),
+        guestValue: x.guestValue,
         bagSavings: x.bagSavings,
         owned: x.owned,
         overBudget: x.overBudget,
         reasons: x.reasons,
       }));
+      const above = bestAboveLimit(scores);
+      return {
+        cards,
+        aboveFeeLimit: above ? { card: above.card.name, annualFee: above.card.annualFee, net: above.net } : null,
+        loungesByAirport: loungeMap(flights).map((a) => ({ airport: a.airport, departures: a.visits, lounges: a.sites.map((x) => ({ lounge: x.label, where: x.where, reach: x.reach })) })),
+        loungesChecked: LOUNGES_CHECKED,
+      };
     },
   }),
 ];

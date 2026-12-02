@@ -6,6 +6,7 @@ import { searchDuffel } from "./duffel";
 import { searchSerpApi } from "./serpapi";
 import { sampleOffers } from "./sample";
 import { searchLinks, type FlightSearch, type FlightSearchResult } from "./types";
+import { spend } from "@/lib/usage";
 
 /**
  * Searches are cached for 6 hours per route, date and cabin: fares rarely move enough within that to change a pick,
@@ -14,7 +15,8 @@ import { searchLinks, type FlightSearch, type FlightSearchResult } from "./types
 const CACHE_MS = 6 * 3600_000;
 const IATA = /^[A-Z]{3}$/;
 
-export async function searchFlights(s: FlightSearch): Promise<FlightSearchResult> {
+/** `userId` counts uncached (paid) searches against their daily allowance (lib/usage.ts). */
+export async function searchFlights(s: FlightSearch, userId?: string): Promise<FlightSearchResult> {
   const search = { ...s, from: s.from.toUpperCase(), to: s.to.toUpperCase() };
   if (!IATA.test(search.from) || !IATA.test(search.to) || !/^\d{4}-\d{2}-\d{2}$/.test(search.date))
     throw new Error("Search needs two airport codes and a date");
@@ -30,6 +32,7 @@ export async function searchFlights(s: FlightSearch): Promise<FlightSearchResult
   if (hit && Date.now() - hit.fetchedAt.getTime() < CACHE_MS)
     return { offers: hit.data as FlightSearchResult["offers"], provider, sample: false, links };
 
+  await spend(userId, "serpapi");
   const offers = (serp ? await searchSerpApi(search, serp) : await searchDuffel(search, duffel!))
     .sort((a, b) => a.price - b.price)
     .slice(0, 60);

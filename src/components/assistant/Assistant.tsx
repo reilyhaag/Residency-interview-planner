@@ -1,5 +1,6 @@
 "use client";
 
+import { safeAppPath } from "@/lib/agent/safe-path";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CopilotKitProvider, useAgent, useAgentContext, useCopilotKit, useFrontendTool, useHumanInTheLoop, useRenderTool, useRenderToolCall } from "@copilotkit/react-core/v2";
@@ -179,10 +180,11 @@ function useTools(close: () => void) {
       description: OPEN_PAGE_DESCRIPTION,
       parameters: openPageSchema,
       handler: async ({ path }) => {
-        if (!path.startsWith("/") || path.startsWith("//")) return "Only app paths work.";
-        router.push(path);
+        const safe = safeAppPath(path, window.location.origin);
+        if (!safe) return "Only the app's own pages can be opened.";
+        router.push(safe);
         if (window.matchMedia("(max-width: 767px)").matches) close();
-        return `Opened ${path}.`;
+        return `Opened ${safe}.`;
       },
     },
     [router, close],

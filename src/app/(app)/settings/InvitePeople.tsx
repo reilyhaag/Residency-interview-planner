@@ -1,17 +1,18 @@
 "use client";
 
-import { useRef, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/kit";
-import { inviteSomeone, withdrawInvite } from "@/lib/actions";
+import { inviteSomeone, removeMember, withdrawInvite } from "@/lib/actions";
 
-export type PersonRow = { email: string; status: "member" | "invited"; since: string };
+export type PersonRow = { email: string; status: "member" | "invited"; since: string; admin?: boolean };
 
 export function InvitePeople({ people }: { people: PersonRow[] }) {
   const [pending, start] = useTransition();
+  const [confirming, setConfirming] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   return (
     <div className="space-y-4">
@@ -63,6 +64,27 @@ export function InvitePeople({ people }: { people: PersonRow[] }) {
                 }
               >
                 Withdraw
+              </Button>
+            )}
+            {p.status === "member" && !p.admin && (
+              <Button
+                size="sm"
+                variant={confirming === p.email ? "destructive" : "ghost"}
+                disabled={pending}
+                onClick={() => {
+                  if (confirming !== p.email) return setConfirming(p.email);
+                  start(async () => {
+                    try {
+                      await removeMember(p.email);
+                      toast.success("Removed", { description: "Their account and plans are deleted." });
+                    } catch {
+                      toast.error("That didn't work. Please try again.");
+                    }
+                    setConfirming(null);
+                  });
+                }}
+              >
+                {confirming === p.email ? "Remove and delete their data" : "Remove"}
               </Button>
             )}
           </li>

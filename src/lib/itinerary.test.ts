@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays, addMinutes, daysBetween, planTrips, rankOffers, windowTooShort, type PlannerEvent, type PlannerInterview } from "./itinerary";
+import { findIssues, pickIssues } from "./issues";
+import { carlessDrives, carRentalUrl } from "./rental";
 
 const day = (date: string, over: Partial<PlannerEvent> = {}): PlannerEvent => ({ kind: "interview", date, startTime: "07:00", endTime: "16:00", inPerson: true, ...over });
 
@@ -133,5 +135,77 @@ describe("unplaced interviews", () => {
     const plan = planTrips([iv("hoag", "2027-02-26", { lat: null as unknown as number, lng: null as unknown as number }), iv("bos", "2027-02-19", BOS)], home);
     expect(plan.unplaced.map((s) => s.interviewId)).toEqual(["hoag"]);
     expect(plan.trips.flatMap((t) => t.stops.map((s) => s.interviewId))).toEqual(["bos"]);
+  });
+});
+
+describe("fixed interview dates", () => {
+  const eastHome = { airport: "BOS", lat: 42.3601, lng: -71.0589, maxDriveHours: 4 };
+  it("flies home east the next morning when the evening is too short, instead of flagging it", () => {
+    const plan = planTrips([iv("ucsf", "2027-02-24", STANFORD)], eastHome);
+    const back = plan.trips[0].legs.at(-1)!;
+    expect(back.date).toBe("2027-02-25");
+    expect(windowTooShort(back)).toBe(false);
+    expect(findIssues(plan, new Map())).toEqual([]);
+  });
+
+  it("flags two in-person interviews at the same time as an overlap, with no leg between them", () => {
+    const plan = planTrips([iv("hss", "2027-01-14", COLUMBIA), iv("stanford", "2027-01-14", STANFORD)], home);
+    expect(plan.conflicts).toEqual([{ a: "hss", b: "stanford", date: "2027-01-14" }]);
+    expect(plan.trips.flatMap((t) => t.legs).some((l) => l.key === "hss>stanford")).toBe(false);
+    expect(findIssues(plan, new Map()).map((i) => i.kind)).toContain("conflict");
+  });
+
+  it("never suggests moving a date or leaving an interview early", () => {
+    // Stanford Saturday, Columbia Sunday: a red-eye. And a dinner the same evening across the country: too tight.
+    const plan = planTrips(
+      [
+        iv("stanford", "2027-02-27", STANFORD),
+        iv("columbia", "2027-02-28", COLUMBIA),
+        iv("bu", "2027-03-05", BOS, { events: [day("2027-03-05")] }),
+        iv("utah", "2027-03-05", { lat: 40.7608, lng: -111.891 }, { events: [day("2027-03-05", { kind: "social", startTime: "19:00", endTime: "21:00" }), day("2027-03-06")] }),
+      ],
+      home,
+    );
+    const text = findIssues(plan, new Map()).map((i) => i.detail).join(" ").toLowerCase();
+    expect(text).toContain("overnight");
+    expect(text).not.toMatch(/move|reschedul|different date|another date|leave .*early|leave the .*interview/);
+  });
+});
+
+describe("picks the plan moved away from", () => {
+  const offer = (from: string, to: string, departLocal: string, arriveLocal: string) => ({ from, to, departLocal, arriveLocal, airlineName: "Delta", segments: [{ flightNumber: "DL1" }] });
+  it("flags a picked flight that no longer fits, and one whose leg is gone", () => {
+    const plan = planTrips([iv("bu", "2027-02-19", BOS)], home);
+    const out = plan.trips[0].legs[0];
+    const issues = pickIssues(plan, {
+      flights: new Map([
+        [out.key, { status: "booked", offer: offer("LAX", "BOS", "2027-02-17T08:00", "2027-02-17T16:30") }],
+        ["home>gone", { status: "tentative", offer: offer("LAX", "JFK", "2027-01-06T08:00", "2027-01-06T16:30") }],
+      ]),
+      hotels: new Map([["gone@2027-01-06", { status: "booked", checkIn: "2027-01-06", checkOut: "2027-01-08", hotel: { name: "Hyatt" } }]]),
+      stays: [],
+    });
+    expect(issues.map((i) => i.kind)).toEqual(["pick-mismatch", "orphan-pick", "orphan-pick"]);
+    expect(issues[0].detail).toContain("booked");
+    expect(issues[2].detail).toContain("cancel it with the hotel");
+  });
+});
+
+describe("avoided airlines", () => {
+  it("ranks avoided airlines last", () => {
+    const leg = { earliestDepart: "2026-12-09T06:00", latestArrive: "2026-12-09T21:30" };
+    const o = (airline: string, price: number) => ({ airline, price, departLocal: "2026-12-09T08:00", arriveLocal: "2026-12-09T11:00", stops: 0, durationMin: 180 });
+    expect(rankOffers([o("B6", 99), o("DL", 300)], leg, [], ["B6"]).map((r) => r.airline)).toEqual(["DL", "B6"]);
+  });
+});
+
+describe("drives in the middle of a flown trip", () => {
+  it("needs a car from the airport they flew into", () => {
+    // Brown Monday, then Harvard Wednesday and UMass Thursday, staying out: fly into PVD, drive, fly home from BOS.
+    const plan = planTrips([iv("brown", "2027-02-08", PVD), iv("bch", "2027-02-10", BOS, { continueFromPrevious: true }), iv("umass", "2027-02-11", WOR)], home);
+    const drives = carlessDrives(plan.trips[0]);
+    expect(drives.map((d) => d.leg.key)).toEqual(["brown>bch", "bch>umass"]);
+    expect(drives[0]).toMatchObject({ pickup: plan.trips[0].legs[0].toAirport, dropoff: plan.trips[0].legs.at(-1)!.fromAirport });
+    expect(carRentalUrl(drives[0])).toMatch(/^https:\/\/www\.kayak\.com\/cars\//);
   });
 });

@@ -5,7 +5,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import { costOf, type SeasonPlan } from "@/lib/data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
-import { windowTooShort, type Trip } from "@/lib/itinerary";
+import { fitsWindow, windowTooShort, type Trip } from "@/lib/itinerary";
+import { carlessDrives, carRentalUrl } from "@/lib/rental";
+import { rideshareEstimate } from "@/lib/google/maps";
 import { formatDuration } from "@/lib/flights/types";
 
 /** A trip's own page, keyed by its first interview so the link survives other trips being added or removed. */
@@ -15,6 +17,7 @@ export const tripHref = (t: Pick<Trip, "stops">) => `/trips/${t.stops[0].intervi
 export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; labels: Map<string, string> }) {
   const stays = s.stays.filter((x) => x.tripIndex === t.index);
   const c = costOf(s, t.index);
+  const carless = new Map(carlessDrives(t).map((d) => [d.leg.key, d]));
   return (
     <Card className="gap-0 py-0">
       <CardHeader className="py-4">
@@ -30,6 +33,8 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
         {t.legs.map((l) => {
           const pick = s.picks.get(l.key);
           const tight = windowTooShort(l);
+          const pickOff = !!pick && (pick.offer.from !== l.fromAirport || pick.offer.to !== l.toAirport || !fitsWindow(pick.offer, l));
+          const noCar = carless.get(l.key);
           const to = l.to.kind === "stop" ? labels.get(l.to.interviewId) : "Home";
           const from = l.from.kind === "stop" ? labels.get(l.from.interviewId) : "Home";
           // After each arrival leg, the interview's own day.
@@ -56,10 +61,32 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                   ) : l.mode === "drive" && l.driveHours != null ? (
                     <p className="text-sm text-muted-foreground">About {fmtHours(l.driveHours)}</p>
                   ) : null}
+                  {noCar && l.miles != null && l.driveHours != null && (
+                    <p className="mt-1 text-sm">
+                      <span className="text-muted-foreground">You flew in, so no car with you: </span>
+                      rideshare about {money(rideshareEstimate(l.miles * 1.25, l.driveHours * 60).low)}–{money(rideshareEstimate(l.miles * 1.25, l.driveHours * 60).high)}
+                      {carRentalUrl(noCar) && (
+                        <>
+                          {" "}
+                          or{" "}
+                          <a href={carRentalUrl(noCar)!} target="_blank" rel="noopener noreferrer" className="font-medium text-chart-1 hover:underline">
+                            rent a car at {noCar.pickup}
+                            {noCar.dropoff && noCar.dropoff !== noCar.pickup ? `, return at ${noCar.dropoff}` : ""}
+                          </a>
+                        </>
+                      )}
+                      .
+                    </p>
+                  )}
                 </div>
                 {tight && (
                   <Badge variant="warning">
                     <TriangleAlert aria-hidden /> Window too short
+                  </Badge>
+                )}
+                {pickOff && (
+                  <Badge variant="warning">
+                    <TriangleAlert aria-hidden /> Pick no longer fits
                   </Badge>
                 )}
                 {pick && <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Picked"}</Badge>}

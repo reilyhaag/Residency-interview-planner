@@ -1,14 +1,16 @@
 import "server-only";
-import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode, type LatLng } from "@/lib/geo";
 import { geocode, hasGoogleMaps, roadKey, roadTrips, searchHospitals } from "@/lib/google/maps";
 import { inPersonEvents, planTrips, travelInterviews, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
-import type { SeasonFlight } from "@/lib/cards/recommend";
+import { MAJOR_AIRLINES, type Prefs, type SeasonFlight } from "@/lib/cards/recommend";
 import { airportsTouched } from "@/lib/flights/types";
 import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
+import { isAdmin } from "@/lib/signup";
 import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
+import type { Picks } from "@/lib/issues";
 
 export type Profile = typeof profiles.$inferSelect;
 
@@ -22,10 +24,13 @@ export const DEFAULT_PROFILE: Omit<Profile, "userId" | "updatedAt"> = {
   maxStops: 1,
   maxDriveHours: 4,
   checkedBags: 0,
-  maxAnnualFee: 700,
-  loungeVisitValue: 25,
+  maxAnnualFee: 1000,
+  loungeVisitValue: 40,
+  loungeGuests: 0,
   ownedCards: [],
+  welcomeOffers: {},
   preferredAirlines: [],
+  avoidedAirlines: [],
 };
 
 export async function getProfile(userId: string): Promise<Profile> {
@@ -131,6 +136,9 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
   };
 }
 
+/** Flight and hotel picks, for checking them against the plan (lib/issues.ts). */
+export const picksOf = (s: SeasonPlan): Picks => ({ flights: s.picks, hotels: s.hotelPicks, stays: s.stays });
+
 /** A typical one-way economy fare for an unpicked leg: distance-based, only to size up cards before picking. */
 export function estimatedFare(leg: Leg) {
   const a = airportByCode(leg.fromAirport);
@@ -152,10 +160,40 @@ export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
     });
 }
 
-/** Programs this person sees: seeded ones of their fellowship type, plus any they added themselves. */
+/** Card-recommendation assumptions from their profile, plus the season's travel spend (flights and hotels). */
+export function cardPrefs(s: SeasonPlan): Prefs {
+  const p = s.profile;
+  const flights = seasonFlights(s);
+  const airlineOptions = (p.preferredAirlines.length ? p.preferredAirlines : MAJOR_AIRLINES).filter((a) => !p.avoidedAirlines.includes(a));
+  return {
+    checkedBags: p.checkedBags,
+    loungeVisitValue: p.loungeVisitValue,
+    maxAnnualFee: p.maxAnnualFee,
+    ownedCards: p.ownedCards,
+    airlineOptions,
+    loungeGuests: p.loungeGuests,
+    welcomeOffers: p.welcomeOffers,
+    seasonSpend: flights.reduce((n, f) => n + f.price, 0) + s.stays.reduce((n, x) => n + stayCost(s, x), 0),
+    hotelSpend: s.stays.reduce((n, x) => n + stayCost(s, x), 0),
+  };
+}
+
+/**
+ * Programs this person sees: seeded ones of their fellowship type, plus any they added themselves. Seeded means
+ * source = 'seed' (not "no creator"): a deleted account's own programs lose their creator but stay private.
+ */
 async function visibleWhere(userId: string) {
   const { fellowshipType } = await getProfile(userId);
-  return or(and(isNull(programs.createdBy), eq(programs.specialty, fellowshipType)), eq(programs.createdBy, userId));
+  return or(and(eq(programs.source, "seed"), eq(programs.specialty, fellowshipType)), eq(programs.createdBy, userId));
+}
+
+/** Whether this person may use a program: a seeded one (any fellowship type) or one they added. */
+export async function canUseProgram(userId: string, programId: string) {
+  const [p] = await db
+    .select({ id: programs.id })
+    .from(programs)
+    .where(and(eq(programs.id, programId), or(eq(programs.source, "seed"), eq(programs.createdBy, userId))));
+  return !!p;
 }
 
 export async function searchPrograms(userId: string, q: string, limit = 12): Promise<Program[]> {
@@ -181,12 +219,12 @@ export async function visiblePrograms(userId: string): Promise<Program[]> {
 export { inPersonEvents };
 
 /** For the admin: everyone invited, and whether they've signed up yet. */
-export async function listPeople(): Promise<{ email: string; status: "member" | "invited"; since: string }[]> {
+export async function listPeople(): Promise<{ email: string; status: "member" | "invited"; since: string; admin?: boolean }[]> {
   const [members, invited] = await Promise.all([db.select({ email: users.email }).from(users), db.select().from(invites).orderBy(asc(invites.createdAt))]);
   const memberSet = new Set(members.map((m) => (m.email ?? "").toLowerCase()));
   const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return [
-    ...members.filter((m) => m.email).map((m) => ({ email: m.email!, status: "member" as const, since: "" })),
+    ...members.filter((m) => m.email).map((m) => ({ email: m.email!, status: "member" as const, since: "", admin: isAdmin(m.email) })),
     ...invited.filter((i) => !memberSet.has(i.email)).map((i) => ({ email: i.email, status: "invited" as const, since: `Invited ${fmt(i.createdAt)}` })),
   ];
 }

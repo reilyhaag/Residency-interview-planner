@@ -4,7 +4,8 @@ import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
-import { allowSignInEmail } from "@/lib/rate-limit";
+import { allowSignInEmail, clientIp } from "@/lib/rate-limit";
+import { allowSignInEmailDurable } from "@/lib/usage";
 import { mayGetSignInLink } from "@/lib/signup";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
 
@@ -30,9 +31,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           console.warn("[auth] sign-in email held back by the rate limit");
           return;
         }
-        // Invite-only after the first account: same "Check your email" screen either way.
+        // Invite-only after the first account: same "Check your email" screen either way. Checked before the
+        // durable limits, so addresses that would never get a link can't use up the day's email allowance.
         if (!(await mayGetSignInLink(identifier))) {
           console.warn("[auth] sign-in email held back: not invited");
+          return;
+        }
+        if (!(await allowSignInEmailDurable(identifier, clientIp(request.headers)))) {
+          console.warn("[auth] sign-in email held back by the hourly or daily limit");
           return;
         }
         await sendEmail({

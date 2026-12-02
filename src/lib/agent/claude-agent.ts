@@ -15,7 +15,8 @@ import { STALE_AFTER_MS } from "./limits";
 import { compactJson } from "./compact";
 import { serverTools } from "./server-tools";
 import { HelperError, type HelperErrorCode } from "./errors";
-import { THREAD_RETENTION_DAYS, freshMessages, mergeSeen, resultsForOpenCalls } from "./transcript";
+import { spend, UsageLimitError } from "@/lib/usage";
+import { THREAD_RETENTION_DAYS, freshMessages, mergeSeen, resultsForOpenCalls, trimImages } from "./transcript";
 import type { AgentUser } from "./server-tools";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -51,6 +52,9 @@ const WEB_FETCH_MAX_TOKENS = 6000;
 const client = new Anthropic();
 /** Threads with a run in progress on this server, so a second tab can't run the same conversation at once. */
 const activeRuns = new Set<string>();
+/** Runs in progress per person, across their conversations: new thread ids can't be used to run many at once. */
+const runsByUser = new Map<string, number>();
+const MAX_RUNS_AT_ONCE = 2;
 
 const serverToolMap = new Map(serverTools.map((t) => [t.name, t]));
 
@@ -97,6 +101,8 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as co
 type ImageType = (typeof IMAGE_TYPES)[number];
 /** The API takes images up to 5 MB; the app shrinks photos well below this before sending. */
 const MAX_IMAGE_BASE64 = 5 * 1024 * 1024;
+/** Photos taken from one message; the rest are skipped. */
+const MAX_IMAGES_PER_MESSAGE = 3;
 
 /** Photos in a user message, as Claude image blocks. Anything else (or too big) is skipped. */
 function imagesOf(content: Message["content"]): ContentParam[] {
@@ -107,6 +113,7 @@ function imagesOf(content: Message["content"]): ContentParam[] {
     const mime = p.source.mimeType as ImageType;
     if (!IMAGE_TYPES.includes(mime) || p.source.value.length > MAX_IMAGE_BASE64) continue;
     out.push({ type: "image", source: { type: "base64", media_type: mime, data: p.source.value } });
+    if (out.length >= MAX_IMAGES_PER_MESSAGE) break;
   }
   return out;
 }
@@ -188,7 +195,8 @@ async function saveThread(id: string, user: AgentUser, t: Thread) {
   });
   if (!saved) console.warn(`[helper] thread ${id} changed during the run; kept the other copy`);
   if (!t.version) {
-    // A new conversation is a good moment to clear out this person's old ones.
+    // A new conversation is a good moment to clear out this person's old ones. Everyone else's are cleared at
+    // each deploy (src/db/migrate.mjs), so someone who never comes back doesn't keep theirs forever.
     const cutoff = new Date(now.getTime() - THREAD_RETENTION_DAYS * 86_400_000);
     await db
       .delete(agentThreads)
@@ -260,7 +268,15 @@ export async function* runClaude(
 ): AsyncGenerator<BaseEvent> {
   // One run per conversation at a time (another tab, or a double send); the row-locked save covers other servers.
   if (activeRuns.has(input.threadId)) throw new HelperError("overlap");
+  if ((runsByUser.get(user.userId) ?? 0) >= MAX_RUNS_AT_ONCE) throw new HelperError("overlap");
+  try {
+    await spend(user.userId, "agent_run");
+  } catch (e) {
+    if (e instanceof UsageLimitError) throw new HelperError("limit");
+    throw e;
+  }
   activeRuns.add(input.threadId);
+  runsByUser.set(user.userId, (runsByUser.get(user.userId) ?? 0) + 1);
   try {
     yield* run(input, signal, user);
   } catch (e) {
@@ -270,6 +286,9 @@ export async function* runClaude(
     throw e instanceof HelperError ? e : new HelperError(errorCode(e));
   } finally {
     activeRuns.delete(input.threadId);
+    const n = (runsByUser.get(user.userId) ?? 1) - 1;
+    if (n > 0) runsByUser.set(user.userId, n);
+    else runsByUser.delete(user.userId);
   }
 }
 
@@ -308,7 +327,7 @@ async function* run(input: RunAgentInput, signal: AbortSignal, user: AgentUser):
 
   if (!thread.messages.length && !stale && fresh.length < input.messages.length) {
     // We lost the stored transcript; fall back to the client's history.
-    thread.messages = rebuildFromAgUi(input.messages);
+    thread.messages = trimImages(rebuildFromAgUi(input.messages));
     const last = thread.messages.at(-1);
     if (last?.role === "user" && Array.isArray(last.content))
       last.content.push({ type: "text", text: header });
@@ -337,6 +356,7 @@ async function* run(input: RunAgentInput, signal: AbortSignal, user: AgentUser):
       content.push({ type: "text", text: `${header}\n\n${userText}` });
     if (!content.length) return;
     thread.messages.push({ role: "user", content });
+    trimImages(thread.messages);
   }
   thread.pendingResults = [];
 

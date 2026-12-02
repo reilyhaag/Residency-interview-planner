@@ -7,7 +7,9 @@ type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
 
 /** How many AG-UI message ids a thread remembers. Only the newest matter (see freshMessages). */
 export const MAX_SEEN_IDS = 400;
-/** A conversation left this long starts over the next time he opens the helper or sends something. */
+/** Photos kept in a conversation: older ones are swapped for a note, since every step re-sends them. */
+export const MAX_THREAD_IMAGES = 4;
+/** A conversation left this long starts over the next time they open the helper or send something. */
 export const IDLE_RESET_MS = STALE_AFTER_MS;
 /** Conversations untouched this long are deleted. */
 export const THREAD_RETENTION_DAYS = 30;
@@ -63,4 +65,19 @@ export function resultsForOpenCalls(
         ? { type: "tool_result", tool_use_id: id, content: UNANSWERED_CARD }
         : { type: "tool_result", tool_use_id: id, content: INTERRUPTED, is_error: true }),
   );
+}
+
+/** Replaces all but the newest `keep` photos in the transcript with a short note. Mutates and returns `messages`. */
+export function trimImages(messages: MessageParam[], keep = MAX_THREAD_IMAGES): MessageParam[] {
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "user" || !Array.isArray(m.content)) continue;
+    m.content = m.content.map((b) => {
+      if (b.type !== "image") return b;
+      seen++;
+      return seen > keep ? { type: "text" as const, text: "[An earlier photo was removed to keep the conversation small.]" } : b;
+    });
+  }
+  return messages;
 }

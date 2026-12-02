@@ -58,6 +58,13 @@ export type Stop = {
   arriveBy: string; // YYYY-MM-DDTHH:MM
   /** Earliest local time to leave for the airport after the last in-person event. */
   freeFrom: string;
+  /** When the last in-person event is a dinner or social: when they'd be free if they skipped it. */
+  freeFromSkippingSocial: string | null;
+  /** When the first in-person event starts and the last one ends, local (no travel buffers). */
+  startAt: string;
+  endAt: string;
+  /** Kind of the first in-person event. */
+  firstKind: PlannerEvent["kind"];
   /** Within driving distance of home base. */
   drivable: boolean;
 };
@@ -98,7 +105,10 @@ export type Trip = { index: number; stops: Stop[]; legs: Leg[]; start: string; e
  * trips: away from home; gaps: each break between interviews and whether they stay out; local: drives from home;
  * unplaced: in-person interviews with no location or airport yet, so they can't be routed.
  */
-export type Plan = { trips: Trip[]; gaps: Gap[]; local: Stop[]; unplaced: Stop[] };
+export type Plan = { trips: Trip[]; gaps: Gap[]; local: Stop[]; unplaced: Stop[]; conflicts: Conflict[] };
+
+/** Two in-person interviews whose times overlap: they can't both be attended as scheduled. */
+export type Conflict = { a: string; b: string; date: string };
 
 export const DEFAULT_MAX_DRIVE_HOURS = 4;
 
@@ -158,7 +168,12 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
         : at(first.date, "15:00")
       : addMinutes(at(first.date, first.startTime), -90);
   // Interview days usually wrap up mid-afternoon; allow two hours to get to the airport and through security.
-  const freeFrom = addMinutes(at(last.date, last.endTime || (last.kind === "social" ? "21:00" : "16:00")), 120);
+  const endOf = (e: PlannerEvent) => at(e.date, e.endTime || (e.kind === "social" ? "21:00" : "16:00"));
+  const freeFrom = addMinutes(endOf(last), 120);
+  const core = events.filter((e) => e.kind !== "social");
+  const freeFromSkippingSocial = last.kind === "social" && core.length ? addMinutes(endOf(core.at(-1)!), 120) : null;
+  const startAt = at(first.date, first.startTime || (first.kind === "interview" ? "07:00" : first.kind === "social" ? "18:00" : "09:00"));
+  const endAt = events.map(endOf).sort().at(-1)!;
   const homeLoc = homeLocation(home);
   const drive = homeLoc && location ? driveBetween(home, homeLoc, location) : null;
   const drivable = drive != null && drive.hours <= (home.maxDriveHours ?? DEFAULT_MAX_DRIVE_HOURS);
@@ -173,6 +188,10 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
     airport,
     arriveBy,
     freeFrom,
+    freeFromSkippingSocial,
+    startAt,
+    endAt,
+    firstKind: first.kind,
     drivable,
   };
 }
@@ -188,8 +207,15 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
   const groups: Stop[][] = [];
   const gaps: Gap[] = [];
   const unplaced: Stop[] = [];
+  // Overlapping in-person schedules, placed or not: no travel plan fixes these.
+  const conflicts: Conflict[] = [];
+  const all = list.map((iv) => toStop(iv, home));
+  all.forEach((s, n) => {
+    for (const prev of all.slice(0, n)) if (s.startAt < prev.endAt && prev.startAt < s.endAt) conflicts.push({ a: prev.interviewId, b: s.interviewId, date: s.firstDate });
+  });
+  const conflicting = (a: Stop, b: Stop) => conflicts.some((c) => (c.a === a.interviewId && c.b === b.interviewId) || (c.a === b.interviewId && c.b === a.interviewId));
   list.forEach((iv, n) => {
-    const s = toStop(iv, home);
+    const s = all[n];
     if (!s.location && !s.airport) {
       unplaced.push(s);
       return;
@@ -203,7 +229,8 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     const freeDays = Math.max(0, daysBetween(prev.lastDate, s.firstDate) - 1);
     const automatic = iv.continueFromPrevious == null;
     // Driving distance from home either side: nothing to chain, they sleep at home.
-    const stay = !s.drivable && !prev.drivable && (automatic ? freeDays === 0 : !!iv.continueFromPrevious);
+    // Overlapping interviews never chain: there's no leg that gets them from one to the other.
+    const stay = !s.drivable && !prev.drivable && !conflicting(prev, s) && (automatic ? freeDays === 0 : !!iv.continueFromPrevious);
     if (n > 0 && daysBetween(prev.lastDate, s.firstDate) >= 1) gaps.push({ interviewId: iv.id, freeDays, stayOnRoad: stay, automatic });
     if (stay) g.push(s);
     else groups.push([s]);
@@ -265,42 +292,72 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     for (let k = 0; k + 1 < group.length; k++) {
       const a = group[k];
       const b = group[k + 1];
-      const sameDayOk = timeOf(a.freeFrom) <= "19:00" && dateOf(a.freeFrom) <= dateOf(b.arriveBy);
-      let date = sameDayOk ? dateOf(a.freeFrom) : addDays(dateOf(a.freeFrom), 1);
-      if (date > dateOf(b.arriveBy)) date = dateOf(b.arriveBy);
-      const earliest = date === dateOf(a.freeFrom) ? a.freeFrom : at(date, "06:00");
-      const latest = date === dateOf(b.arriveBy) ? b.arriveBy : at(date, "23:59");
-      leg({ kind: "stop", interviewId: a.interviewId }, { kind: "stop", interviewId: b.interviewId }, a, b, { date, earliestDepart: earliest, latestArrive: latest });
+      const freeDate = dateOf(a.freeFrom);
+      const dueDate = dateOf(b.arriveBy);
+      const windowOn = (date: string) => ({
+        date,
+        earliestDepart: date === freeDate ? a.freeFrom : at(date, "06:00"),
+        latestArrive: date === dueDate ? b.arriveBy : at(date, "23:59"),
+      });
+      const sameDayOk = timeOf(a.freeFrom) <= "19:00" && freeDate <= dueDate;
+      let date = sameDayOk ? freeDate : addDays(freeDate, 1);
+      if (date > dueDate) date = dueDate;
+      if (date < freeDate) date = freeDate; // due before they're free: overlapping or too close; flagged as an issue
+      leg({ kind: "stop", interviewId: a.interviewId }, { kind: "stop", interviewId: b.interviewId }, a, b, windowOn(date));
+      // An evening too short for the flight, with a free day before the next one: fly the next morning instead.
+      const tried = legs.at(-1)!;
+      if (date === freeDate && date < dueDate && windowTooShort(tried)) {
+        legs.pop();
+        leg({ kind: "stop", interviewId: a.interviewId }, { kind: "stop", interviewId: b.interviewId }, a, b, windowOn(addDays(date, 1)));
+      }
     }
 
-    // Home: the same evening if the day ends early enough, otherwise the next morning.
-    const backDate = timeOf(last.freeFrom) <= "19:30" ? dateOf(last.freeFrom) : addDays(dateOf(last.freeFrom), 1);
-    leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, {
-      date: backDate,
-      earliestDepart: backDate === dateOf(last.freeFrom) ? last.freeFrom : at(backDate, "06:00"),
-      latestArrive: at(backDate, "23:59"),
+    // Home: the same evening if the day ends early enough and a flight fits before midnight (flying east loses
+    // hours), otherwise the next morning. Nothing is due at home, so this leg is never too tight.
+    const homeOn = (date: string) => ({
+      date,
+      earliestDepart: date === dateOf(last.freeFrom) ? last.freeFrom : at(date, "06:00"),
+      latestArrive: at(date, "23:59"),
     });
+    const sameEvening = timeOf(last.freeFrom) <= "19:30";
+    leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, homeOn(sameEvening ? dateOf(last.freeFrom) : addDays(dateOf(last.freeFrom), 1)));
+    if (sameEvening && windowTooShort(legs.at(-1)!)) {
+      legs.pop();
+      leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, homeOn(addDays(dateOf(last.freeFrom), 1)));
+    }
 
     trips.push({ index: tripIndex, stops: group, legs, start: legs[0].date, end: legs.at(-1)!.date });
   }
-  return { trips, gaps, local, unplaced };
+  return { trips, gaps, local, unplaced, conflicts };
 }
 
 /**
- * Whether a flying leg's window is shorter than the trip itself: block time from distance plus the clock
- * change between the airports (15° of longitude per hour). Those legs need a red-eye, an earlier exit from
- * the interview before, or a different date.
+ * Whether a flying leg's window is shorter than the flight itself (see flightClockMinutes). Those legs need an
+ * overnight flight, or don't work as scheduled; interview dates are fixed, so the fix is always in the travel.
  */
 export function windowTooShort(leg: Pick<Leg, "earliestDepart" | "latestArrive" | "mode" | "fromAirport" | "toAirport">) {
-  if (leg.mode !== "fly") return false;
+  const need = flightClockMinutes(leg);
+  if (leg.mode !== "fly" || need == null) return false;
+  const window = (Date.parse(`${leg.latestArrive}:00Z`) - Date.parse(`${leg.earliestDepart}:00Z`)) / 60000;
+  return window < need;
+}
+
+/**
+ * Minutes on the clock from leaving the origin to landing, local to local: block time from distance plus the
+ * clock change between the airports (15° of longitude per hour). Null when an airport is unknown.
+ */
+export function flightClockMinutes(leg: Pick<Leg, "fromAirport" | "toAirport">) {
   const a = airportByCode(leg.fromAirport);
   const b = airportByCode(leg.toAirport);
-  if (!a || !b) return false;
+  if (!a || !b) return null;
   const block = 40 + distanceKm(a, b) / 12.5; // taxi + ~750 km/h
   const clock = Math.round((b.lng - a.lng) / 15) * 60;
-  const window = (Date.parse(`${leg.latestArrive}:00Z`) - Date.parse(`${leg.earliestDepart}:00Z`)) / 60000;
-  return window < block + clock;
+  return Math.round(block + clock);
 }
+
+/** Overnight flights land around 6 am local; from there, an hour or so to the hospital. */
+export const REDEYE_LANDS = "06:00";
+export const AIRPORT_TO_EVENT_MIN = 90;
 
 /** Whether an offer fits a leg's window (local times compare as strings). */
 export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg: Pick<Leg, "earliestDepart" | "latestArrive">) {
@@ -309,17 +366,18 @@ export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg:
 
 /**
  * Best offers first: ones that fit the window, then by a blend of price and time (an hour of travel is worth
- * about $40 to a busy applicant), nonstops nudged ahead, preferred airlines nudged ahead.
+ * about $40 to a busy applicant), nonstops nudged ahead, preferred airlines nudged ahead, avoided airlines last.
  */
 export function rankOffers<T extends { price: number; durationMin: number; stops: number; airline: string; departLocal: string; arriveLocal: string }>(
   offers: T[],
   leg: Pick<Leg, "earliestDepart" | "latestArrive">,
   preferredAirlines: string[] = [],
+  avoidedAirlines: string[] = [],
 ): (T & { fits: boolean; score: number })[] {
   return offers
     .map((o) => {
       const fits = fitsWindow(o, leg);
-      const score = o.price + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (fits ? 0 : 10_000);
+      const score = o.price + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (avoidedAirlines.includes(o.airline) ? 5_000 : 0) + (fits ? 0 : 10_000);
       return { ...o, fits, score };
     })
     .sort((a, b) => a.score - b.score);

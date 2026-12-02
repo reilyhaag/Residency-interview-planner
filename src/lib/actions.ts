@@ -1,12 +1,13 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/db";
-import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users } from "@/db/schema";
+import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, verificationTokens } from "@/db/schema";
 import type { HotelOption } from "@/lib/hotel-types";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { isAdmin } from "@/lib/signup";
@@ -16,11 +17,15 @@ import { parseAgendaTable, type AgendaItem } from "@/lib/agenda-table";
 import { extractAgendaWithClaude } from "@/lib/agenda-ai";
 import { airportByCode } from "@/lib/geo";
 import { geocode, searchHospitals } from "@/lib/google/maps";
-import { DEFAULT_PROFILE, getProfile, visiblePrograms } from "@/lib/data";
+import { canUseProgram, DEFAULT_PROFILE, getProfile, getSeasonPlan, visiblePrograms } from "@/lib/data";
+import { spend } from "@/lib/usage";
+import { trustedHotel, trustedOffer } from "@/lib/verify-picks";
 import type { FlightOffer } from "@/lib/flights/types";
 import { CARDS } from "@/lib/cards/catalog";
 
-const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+/** Form text, trimmed and capped: no field needs more than a long note. */
+const MAX_TEXT = 4000;
+const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim().slice(0, MAX_TEXT);
 const optional = (fd: FormData, k: string) => str(fd, k) || null;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
@@ -36,7 +41,15 @@ async function ownInterview(userId: string, id: string) {
   return row;
 }
 
+/** A failed lookup that shouldn't stop a save: logged (no addresses in the log), then treated as no answer. */
+const logged = (what: string) => (e: unknown) => {
+  console.error(`[${what}] lookup failed:`, e instanceof Error ? e.message : e);
+  return null;
+};
+
 // ---------- Home base and preferences ----------
+const airlineCodes = (s: string) => [...new Set(s.toUpperCase().split(/[^A-Z0-9]+/).filter((c) => c.length === 2))];
+
 export async function saveHomeBase(fd: FormData) {
   const user = await requireUser();
   const airport = airportByCode(str(fd, "homeAirport"));
@@ -46,7 +59,7 @@ export async function saveHomeBase(fd: FormData) {
   let lat = current.homeLat;
   let lng = current.homeLng;
   if (address && address !== current.homeAddress) {
-    const g = await geocode(address).catch(() => null);
+    const g = await geocode(address).catch(logged("geocode"));
     lat = g?.lat ?? airport?.lat ?? null;
     lng = g?.lng ?? airport?.lng ?? null;
   } else if (!address) {
@@ -72,11 +85,18 @@ export async function saveHomeBase(fd: FormData) {
     checkedBags: num("checkedBags", 0, 2, 0),
     maxAnnualFee: num("maxAnnualFee", 0, 2000, DEFAULT_PROFILE.maxAnnualFee),
     loungeVisitValue: num("loungeVisitValue", 0, 200, DEFAULT_PROFILE.loungeVisitValue),
+    loungeGuests: num("loungeGuests", 0, 2, 0),
     ownedCards: fd.getAll("ownedCards").map(String).filter((c) => cardIds.has(c)),
-    preferredAirlines: str(fd, "preferredAirlines")
-      .toUpperCase()
-      .split(/[^A-Z0-9]+/)
-      .filter((c) => c.length === 2),
+    // "offer:<card id>" fields: points they've been shown. Blank means use the typical offer.
+    welcomeOffers: Object.fromEntries(
+      CARDS.flatMap((c) => {
+        const raw = str(fd, `offer:${c.id}`).replace(/[,\s]/g, "");
+        const n = Number(raw);
+        return raw && Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? [[c.id, Math.round(n)]] : [];
+      }),
+    ),
+    preferredAirlines: airlineCodes(str(fd, "preferredAirlines")),
+    avoidedAirlines: airlineCodes(str(fd, "avoidedAirlines")),
     updatedAt: new Date(),
   };
   await db.insert(profiles).values(values).onConflictDoUpdate({ target: profiles.userId, set: values });
@@ -98,8 +118,7 @@ export async function createInterview(fd: FormData) {
   const programId = str(fd, "programId");
   const date = str(fd, "date");
   if (!programId || !DATE.test(date)) throw new Error("Pick a program and a date");
-  const [p] = await db.select({ id: programs.id }).from(programs).where(eq(programs.id, programId));
-  if (!p) throw new Error("Unknown program");
+  if (!(await canUseProgram(user.id, programId))) throw new Error("Unknown program");
   const id = await createInterviewRow(user.id, programId, { date, startTime: time(fd, "startTime"), endTime: time(fd, "endTime"), inPerson: str(fd, "inPerson") !== "false" });
   refresh();
   redirect(`/interviews/${id}`);
@@ -107,7 +126,9 @@ export async function createInterview(fd: FormData) {
 
 /** A program that isn't on the list, from a Google Places hospital (or typed by hand). Visible only to its creator. */
 async function addProgram(userId: string, p: { name: string; hospital?: string | null; address?: string | null; city: string; state: string; lat: number | null; lng: number | null; website?: string | null; source: "places" | "manual"; key: string }) {
-  const id = `${p.source}-${p.key}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 80);
+  // Scoped to the person: two people adding the same hospital each get their own private row.
+  const owner = createHash("sha256").update(userId).digest("hex").slice(0, 10);
+  const id = `${p.source}-${owner}-${p.key}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 120);
   const { fellowshipType } = await getProfile(userId);
   await db
     .insert(programs)
@@ -126,12 +147,13 @@ export async function updateInterview(id: string, fd: FormData) {
   let lat = current.lat;
   let lng = current.lng;
   if (address !== current.address) {
-    const g = address ? await geocode(address).catch(() => null) : null;
+    const g = address ? await geocode(address).catch(logged("geocode")) : null;
     lat = g?.lat ?? null;
     lng = g?.lng ?? null;
   }
   const cont = str(fd, "continueFromPrevious");
   const programId = str(fd, "programId");
+  if (programId && !(await canUseProgram(user.id, programId))) throw new Error("Unknown program");
   await db
     .update(interviews)
     .set({
@@ -161,6 +183,10 @@ export async function deleteInterview(id: string) {
   const user = await requireUser();
   await ownInterview(user.id, id);
   await db.delete(interviews).where(eq(interviews.id, id));
+  // Picks for legs and stays at this interview go with it. Booked ones stay, so the plan can show them as
+  // "not in your plan" until they're changed with the airline or hotel.
+  await db.delete(flightSelections).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.status, "tentative"), sql`${flightSelections.legKey} like ${`%${id}%`}`));
+  await db.delete(hotelSelections).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.status, "tentative"), sql`${hotelSelections.stayKey} like ${`${id}@%`}`));
   refresh();
   redirect("/interviews");
 }
@@ -223,6 +249,9 @@ const segmentSchema = z.object({
   arriveLocal: z.string(),
   durationMin: z.number(),
 });
+/** Leg keys look like "home>id", "id>id" or "id>home". */
+const LEG_KEY = /^[\w-]{1,64}>[\w-]{1,64}$/;
+
 const offerSchema = z.object({
   id: z.string(),
   provider: z.enum(["google", "duffel", "sample"]),
@@ -245,7 +274,8 @@ const offerSchema = z.object({
 
 export async function pickFlight(legKey: string, offerJson: string) {
   const user = await requireUser();
-  const offer = offerSchema.parse(JSON.parse(offerJson)) as FlightOffer;
+  if (!LEG_KEY.test(legKey)) throw new Error("Bad leg");
+  const offer = await trustedOffer(offerSchema.parse(JSON.parse(offerJson)) as FlightOffer);
   await db
     .insert(flightSelections)
     .values({ userId: user.id, legKey, offer, status: "tentative" })
@@ -253,8 +283,20 @@ export async function pickFlight(legKey: string, offerJson: string) {
   refresh();
 }
 
-export async function setFlightStatus(legKey: string, status: "tentative" | "booked") {
+/** Program names of this person's interviews, by interview id: the helper's cards show these, not what the model wrote. */
+export async function interviewNames(): Promise<Record<string, string>> {
   const user = await requireUser();
+  const rows = await db
+    .select({ id: interviews.id, name: programs.name })
+    .from(interviews)
+    .innerJoin(programs, eq(programs.id, interviews.programId))
+    .where(eq(interviews.userId, user.id));
+  return Object.fromEntries(rows.map((r) => [r.id, r.name.split(" / ")[0].replace(/ \(.*\)$/, "")]));
+}
+
+export async function setFlightStatus(legKey: string, raw: "tentative" | "booked") {
+  const user = await requireUser();
+  const status = pickStatus.parse(raw);
   await db.update(flightSelections).set({ status, updatedAt: new Date() }).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, legKey)));
   refresh();
 }
@@ -270,6 +312,7 @@ export async function clearAllInterviews() {
   const mine = await db.select({ id: interviews.id }).from(interviews).where(eq(interviews.userId, user.id));
   if (mine.length) await db.delete(interviews).where(inArray(interviews.id, mine.map((m) => m.id)));
   await db.delete(flightSelections).where(eq(flightSelections.userId, user.id));
+  await db.delete(hotelSelections).where(eq(hotelSelections.userId, user.id));
   refresh();
 }
 
@@ -305,45 +348,64 @@ export async function inviteSomeone(fd: FormData) {
 /** Admin only: withdraw an invite. People who already signed in keep their account. */
 export async function withdrawInvite(email: string) {
   await requireAdmin();
-  await db.delete(invites).where(eq(invites.email, emailSchema.parse(email)));
+  const address = emailSchema.parse(email);
+  await db.delete(invites).where(eq(invites.email, address));
+  // A sign-in link already emailed would otherwise still work for a day and create the account.
+  await db.delete(verificationTokens).where(eq(sql`lower(${verificationTokens.identifier})`, address));
+  revalidatePath("/settings");
+}
+
+/**
+ * Admin only: remove someone who has signed up. Deletes their account, which signs them out everywhere and deletes
+ * their interviews, picks, settings and helper conversations; they can't sign in again unless re-invited.
+ * Admins (ADMIN_EMAILS) can't be removed here, including yourself.
+ */
+export async function removeMember(email: string) {
+  await requireAdmin();
+  const address = emailSchema.parse(email);
+  if (isAdmin(address)) throw new Error("Admins are set in ADMIN_EMAILS and can't be removed here");
+  await db.delete(users).where(eq(sql`lower(${users.email})`, address));
+  await db.delete(invites).where(eq(invites.email, address));
+  await db.delete(verificationTokens).where(eq(sql`lower(${verificationTokens.identifier})`, address));
   revalidatePath("/settings");
 }
 
 // ---------- Changes the Claude helper proposes (applied only when the person taps Apply on its card) ----------
 const placeSchema = z.object({
-  name: z.string().min(1),
-  address: z.string().optional(),
-  city: z.string().default(""),
-  state: z.string().default(""),
-  lat: z.number().nullable().optional(),
-  lng: z.number().nullable().optional(),
-  placeId: z.string().optional(),
-  website: z.string().optional(),
+  name: z.string().min(1).max(200),
+  address: z.string().max(400).optional(),
+  city: z.string().max(100).default(""),
+  state: z.string().max(40).default(""),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  placeId: z.string().max(300).optional(),
+  website: z.string().max(500).optional(),
 });
 const eventInput = z.object({
   kind: kindSchema.default("interview"),
-  title: z.string().optional(),
+  title: z.string().max(200).optional(),
   date: z.string().regex(DATE),
   startTime: z.string().regex(TIME).optional(),
   endTime: z.string().regex(TIME).optional(),
   inPerson: z.boolean().default(true),
-  location: z.string().optional(),
+  location: z.string().max(400).optional(),
 });
+const pickStatus = z.enum(["tentative", "booked"]);
 export type AgentEvent = z.input<typeof eventInput>;
 
 /** Adds interviews: each with a program from the list (programId) or a hospital found on Google (place). */
 export async function agentAddInterviews(items: { programId?: string; place?: z.input<typeof placeSchema>; status?: string; events: AgentEvent[] }[]) {
   const user = await requireUser();
+  if (!Array.isArray(items) || items.length > 30) throw new Error("Add up to 30 interviews at a time");
   const ids: string[] = [];
   for (const raw of items) {
-    const events = z.array(eventInput).min(1).parse(raw.events);
+    const events = z.array(eventInput).min(1).max(20).parse(raw.events);
     let programId = raw.programId;
     if (programId) {
-      const [p] = await db.select({ id: programs.id }).from(programs).where(eq(programs.id, programId));
-      if (!p) throw new Error(`Unknown program ${programId}`);
+      if (!(await canUseProgram(user.id, programId))) throw new Error(`Unknown program ${programId}`);
     } else if (raw.place) {
       const pl = placeSchema.parse(raw.place);
-      programId = await addProgram(user.id, { ...pl, hospital: pl.name, lat: pl.lat ?? null, lng: pl.lng ?? null, source: pl.placeId ? "places" : "manual", key: pl.placeId ?? `${user.id.slice(0, 8)}-${pl.name}` });
+      programId = await addProgram(user.id, { ...pl, hospital: pl.name, lat: pl.lat ?? null, lng: pl.lng ?? null, source: pl.placeId ? "places" : "manual", key: pl.placeId ?? pl.name });
     } else throw new Error("Each interview needs a program or a place");
     const [iv] = await db
       .insert(interviews)
@@ -359,7 +421,7 @@ export async function agentAddInterviews(items: { programId?: string; place?: z.
 export async function agentAddEvents(interviewId: string, events: AgentEvent[]) {
   const user = await requireUser();
   await ownInterview(user.id, interviewId);
-  const rows = z.array(eventInput).min(1).parse(events);
+  const rows = z.array(eventInput).min(1).max(20).parse(events);
   await db.insert(interviewEvents).values(rows.map((e) => ({ ...e, interviewId, startTime: e.startTime ?? null, endTime: e.endTime ?? null })));
   refresh();
 }
@@ -371,13 +433,22 @@ export async function agentUpdateInterview(
 ) {
   const user = await requireUser();
   await ownInterview(user.id, id);
+  patch = z
+    .object({
+      status: z.string().max(20).optional(),
+      address: z.string().max(400).optional(),
+      airport: z.string().max(10).optional(),
+      notes: z.string().max(MAX_TEXT).optional(),
+      continueFromPrevious: z.enum(["auto", "stay", "home"]).optional(),
+    })
+    .parse(patch);
   const set: Partial<typeof interviews.$inferInsert> = { updatedAt: new Date() };
   if (patch.status) set.status = statusSchema.parse(patch.status);
   if (patch.notes !== undefined) set.notes = patch.notes || null;
   if (patch.airport !== undefined) set.airport = airportByCode(patch.airport)?.iata ?? null;
   if (patch.continueFromPrevious) set.continueFromPrevious = patch.continueFromPrevious === "auto" ? null : patch.continueFromPrevious === "stay";
   if (patch.address !== undefined) {
-    const g = patch.address ? await geocode(patch.address).catch(() => null) : null;
+    const g = patch.address ? await geocode(patch.address).catch(logged("geocode")) : null;
     set.address = patch.address || null;
     set.lat = g?.lat ?? null;
     set.lng = g?.lng ?? null;
@@ -394,7 +465,8 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
     await db.update(interviews).set({ continueFromPrevious: g.stay, updatedAt: new Date() }).where(eq(interviews.id, g.interviewId));
   }
   for (const f of plan.flights ?? []) {
-    const offer = offerSchema.parse(f.offer) as FlightOffer;
+    if (!LEG_KEY.test(f.legKey)) throw new Error("Bad leg");
+    const offer = await trustedOffer(offerSchema.parse(f.offer) as FlightOffer);
     await db
       .insert(flightSelections)
       .values({ userId: user.id, legKey: f.legKey, offer, status: "tentative" })
@@ -417,9 +489,14 @@ export async function agentSetHomeBase(input: { address?: string; airport?: stri
   fd.set("maxAnnualFee", String(current.maxAnnualFee));
   fd.set("loungeVisitValue", String(current.loungeVisitValue));
   fd.set("preferredAirlines", current.preferredAirlines.join(","));
+  fd.set("avoidedAirlines", current.avoidedAirlines.join(","));
+  fd.set("loungeGuests", String(current.loungeGuests));
+  for (const [id, pts] of Object.entries(current.welcomeOffers)) fd.set(`offer:${id}`, String(pts));
   for (const c of current.ownedCards) fd.append("ownedCards", c);
   await saveHomeBase(fd);
 }
+
+const MAX_IMPORT_ROWS = 60;
 
 // ---------- Flexible import: read a pasted schedule, preview it, then save what the person confirms ----------
 export type PreviewRow = { item: AgendaItem; programId: string | null; match: "matched" | "choose" | "none"; candidates: string[] };
@@ -429,7 +506,8 @@ export async function previewAgenda(text: string): Promise<{ rows: PreviewRow[];
   const user = await requireUser();
   const all = await visiblePrograms(user.id);
   const isProgram = (s: string) => matchProgram(s, all).kind === "matched";
-  const fromClaude = text.trim() ? await extractAgendaWithClaude(text) : null;
+  const withinAllowance = text.trim() ? await spend(user.id, "claude_agenda").then(() => true, () => false) : false;
+  const fromClaude = withinAllowance ? await extractAgendaWithClaude(text) : null;
   const items = fromClaude ?? parseAgendaTable(text, isProgram);
   const rows = items
     .filter((it) => it.date && DATE.test(it.date))
@@ -451,6 +529,7 @@ export async function previewAgenda(text: string): Promise<{ rows: PreviewRow[];
  */
 export async function importAgendaRows(rows: { item: AgendaItem; programId: string | null }[], format: "in_person" | "virtual" = "in_person"): Promise<ImportResult> {
   const user = await requireUser();
+  if (rows.length > MAX_IMPORT_ROWS) throw new Error(`Import up to ${MAX_IMPORT_ROWS} interviews at a time`);
   const result: ImportResult = { added: 0, needsLocation: [], skipped: [] };
   const inPerson = format !== "virtual";
   for (const { item, programId: chosen } of rows) {
@@ -459,20 +538,17 @@ export async function importAgendaRows(rows: { item: AgendaItem; programId: stri
       continue;
     }
     let programId = chosen;
-    if (programId) {
-      const [p] = await db.select({ id: programs.id }).from(programs).where(eq(programs.id, programId));
-      if (!p) programId = null;
-    }
+    if (programId && !(await canUseProgram(user.id, programId))) programId = null;
     const name = item.programText || item.address || "Interview";
     if (!programId) {
-      const hit = (await searchHospitals([name, item.address].filter(Boolean).join(" ")).catch(() => []))[0];
+      const hit = (await searchHospitals([name, item.address].filter(Boolean).join(" ")).catch((e) => (logged("places")(e), [])))[0];
       programId = hit
         ? await addProgram(user.id, { name, hospital: hit.name, address: hit.address, city: hit.city, state: hit.state, lat: hit.lat, lng: hit.lng, website: hit.website, source: "places", key: hit.placeId })
-        : await addProgram(user.id, { name, city: "", state: "", lat: null, lng: null, source: "manual", key: `${user.id.slice(0, 8)}-${name}` });
+        : await addProgram(user.id, { name, city: "", state: "", lat: null, lng: null, source: "manual", key: name });
       if (!hit && !item.address) result.needsLocation.push(name);
     }
     // Where to show up: geocoded from the address when it's a real place (Google), else the program's hospital.
-    const g = item.address ? await geocode(item.address).catch(() => null) : null;
+    const g = item.address ? await geocode(item.address).catch(logged("geocode")) : null;
     const notes = [...item.notes, item.timeZone ? `Times are ${item.timeZone}` : ""].filter(Boolean).join("\n");
     const [iv] = await db
       .insert(interviews)
@@ -511,8 +587,11 @@ const hotelSchema = z.object({
 
 export async function pickHotel(stay: { key: string; checkIn: string; checkOut: string }, hotel: HotelOption) {
   const user = await requireUser();
-  if (!DATE.test(stay.checkIn) || !DATE.test(stay.checkOut)) throw new Error("Bad dates");
-  const h = hotelSchema.parse(hotel) as HotelOption;
+  // Only a stay the plan has, with its own dates; and only a hotel the search returned.
+  const s = await getSeasonPlan(user.id);
+  const planned = s.stays.find((x) => x.key === stay.key);
+  if (!planned || planned.checkIn !== stay.checkIn || planned.checkOut !== stay.checkOut) throw new Error("That stay isn't in your plan anymore. Reload the page.");
+  const h = await trustedHotel(hotelSchema.parse(hotel) as HotelOption, { checkIn: planned.checkIn, checkOut: planned.checkOut, near: planned.location });
   await db
     .insert(hotelSelections)
     .values({ userId: user.id, stayKey: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, hotel: h })
@@ -520,8 +599,9 @@ export async function pickHotel(stay: { key: string; checkIn: string; checkOut: 
   refresh();
 }
 
-export async function setHotelStatus(stayKey: string, status: "tentative" | "booked") {
+export async function setHotelStatus(stayKey: string, raw: "tentative" | "booked") {
   const user = await requireUser();
+  const status = pickStatus.parse(raw);
   await db.update(hotelSelections).set({ status, updatedAt: new Date() }).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
   refresh();
 }

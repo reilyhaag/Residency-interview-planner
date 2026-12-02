@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { apiCache } from "@/db/schema";
 import { distanceKm, kmToMiles, type LatLng } from "./geo";
 import { hotelSearchUrl, type HotelOption, type HotelSearchResult } from "./hotel-types";
+import { spend } from "./usage";
 
 /**
  * Hotels near an interview through SerpApi's Google Hotels engine (same key as flights). Search only: the person
@@ -73,7 +74,7 @@ function sampleHotels(near: LatLng | null, nights: number): HotelOption[] {
   });
 }
 
-export async function searchHotels(s: { near: LatLng | null; place: string; checkIn: string; checkOut: string }): Promise<HotelSearchResult> {
+export async function searchHotels(s: { near: LatLng | null; place: string; checkIn: string; checkOut: string }, userId?: string): Promise<HotelSearchResult> {
   const nights = Math.max(1, Math.round((Date.parse(s.checkOut) - Date.parse(s.checkIn)) / 86_400_000));
   const q = `hotels near ${s.place}`;
   const searchUrl = hotelSearchUrl(q, s.checkIn, s.checkOut);
@@ -85,6 +86,7 @@ export async function searchHotels(s: { near: LatLng | null; place: string; chec
   let props: SerpProperty[];
   if (hit && Date.now() - hit.fetchedAt.getTime() < CACHE_MS) props = hit.data as SerpProperty[];
   else {
+    await spend(userId, "serpapi");
     const params = new URLSearchParams({ engine: "google_hotels", q, check_in_date: s.checkIn, check_out_date: s.checkOut, adults: "1", currency: "USD", gl: "us", hl: "en", api_key: key });
     const res = await fetch(`https://serpapi.com/search.json?${params}`, { signal: AbortSignal.timeout(30_000) });
     const body = (await res.json()) as { properties?: SerpProperty[]; error?: string };
