@@ -12,6 +12,7 @@ import { UsageLimitError } from "@/lib/usage";
 import type { HotelSearchResult } from "@/lib/hotel-types";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { HotelPickControls, PickHotelButton } from "./HotelButtons";
+import { PaidPrice } from "@/components/PaidPrice";
 
 export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string }> }) {
   const { key } = await searchParams;
@@ -69,11 +70,14 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
             <div className="flex-1">
               <p className="text-lg">{pick.hotel.name}</p>
               <p className="text-sm text-muted-foreground">
-                {pick.hotel.nightly != null && `${money(pick.hotel.nightly)}/night · `}
+                {pick.paidPrice != null ? `${money(pick.paidPrice)} paid · ` : pick.hotel.nightly != null ? `${money(pick.hotel.nightly)}/night · ` : ""}
                 {pick.hotel.miles != null && `${pick.hotel.miles} mi from the interview`}
               </p>
             </div>
             <HotelPickControls stayKey={stay.key} booked={pick.status === "booked"} />
+            <div className="basis-full">
+              <PaidPrice kind="hotel" pickKey={stay.key} paid={pick.paidPrice} quoted={pick.hotel.total ?? (pick.hotel.nightly != null ? pick.hotel.nightly * stay.nights : null)} />
+            </div>
           </CardContent>
         </Card>
       )}

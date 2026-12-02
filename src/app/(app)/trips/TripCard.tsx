@@ -56,7 +56,8 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                   {pick ? (
                     <p className="text-sm text-muted-foreground">
                       {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtTime(pick.offer.departLocal)} – {fmtTime(pick.offer.arriveLocal)} ·{" "}
-                      {pick.offer.stops ? `${pick.offer.stops} stop` : "nonstop"} · {formatDuration(pick.offer.durationMin)}
+                      {pick.offer.stops ? `${pick.offer.stops} stop` : "nonstop"}
+                      {pick.offer.durationMin > 0 && ` · ${formatDuration(pick.offer.durationMin)}`}
                     </p>
                   ) : l.mode === "drive" && l.driveHours != null ? (
                     <p className="text-sm text-muted-foreground">About {fmtHours(l.driveHours)}</p>
@@ -90,7 +91,7 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                   </Badge>
                 )}
                 {pick && <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Picked"}</Badge>}
-                {pick && <span className="text-lg font-light tabular-nums">{money(pick.offer.price)}</span>}
+                {pick && <span className="text-lg font-light tabular-nums">{money(pick.paidPrice ?? pick.offer.price)}</span>}
                 {l.mode === "fly" && l.fromAirport && l.toAirport && (
                   <Link href={`/trips/leg?key=${encodeURIComponent(l.key)}`} className={buttonVariants({ variant: pick ? "outline" : "default", size: "sm", className: "rounded-full" })}>
                     {pick ? "Change" : "Pick a flight"}

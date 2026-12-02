@@ -30,8 +30,12 @@ export async function trustedOffer(claimed: Pick<FlightOffer, "id" | "provider" 
     }
     throw new NotFromSearchError("flight");
   }
-  const prefix = `flights:${likeEscape(claimed.provider)}:${likeEscape(claimed.from)}:${likeEscape(claimed.to)}:${date}:`;
-  const rows = await db.select().from(apiCache).where(like(apiCache.key, `${prefix}%`));
+  // Searches can cover several airports per end ("SFO,SJC,OAK"): any cached search that day that included both
+  // of the offer's airports is where it could have come from.
+  const rows = (await db.select().from(apiCache).where(like(apiCache.key, `flights:${likeEscape(claimed.provider)}:%:${date}:%`))).filter((r) => {
+    const [, , from, to] = r.key.split(":");
+    return from.split(",").includes(claimed.from) && to.split(",").includes(claimed.to);
+  });
   for (const r of rows) {
     const hit = (r.data as FlightOffer[]).find((o) => o.id === claimed.id);
     if (hit) return hit;

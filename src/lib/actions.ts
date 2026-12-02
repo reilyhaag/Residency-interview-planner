@@ -20,6 +20,7 @@ import { geocode, searchHospitals } from "@/lib/google/maps";
 import { canUseProgram, DEFAULT_PROFILE, getProfile, getSeasonPlan, visiblePrograms } from "@/lib/data";
 import { spend } from "@/lib/usage";
 import { trustedHotel, trustedOffer } from "@/lib/verify-picks";
+import { AIRLINE_NAME } from "@/lib/cards/catalog";
 import type { FlightOffer } from "@/lib/flights/types";
 import { CARDS } from "@/lib/cards/catalog";
 
@@ -279,7 +280,7 @@ export async function pickFlight(legKey: string, offerJson: string) {
   await db
     .insert(flightSelections)
     .values({ userId: user.id, legKey, offer, status: "tentative" })
-    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "tentative", updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() } });
   refresh();
 }
 
@@ -470,7 +471,12 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
     await db
       .insert(flightSelections)
       .values({ userId: user.id, legKey: f.legKey, offer, status: "tentative" })
-      .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "tentative", updatedAt: new Date() } });
+      // A flight they've already booked stays: the helper's plan only fills in or replaces tentative picks.
+      .onConflictDoUpdate({
+        target: [flightSelections.userId, flightSelections.legKey],
+        set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() },
+        setWhere: sql`${flightSelections.status} <> 'booked'`,
+      });
   }
   refresh();
 }
@@ -595,7 +601,7 @@ export async function pickHotel(stay: { key: string; checkIn: string; checkOut: 
   await db
     .insert(hotelSelections)
     .values({ userId: user.id, stayKey: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, hotel: h })
-    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", paidPrice: null, updatedAt: new Date() } });
   refresh();
 }
 
@@ -609,5 +615,90 @@ export async function setHotelStatus(stayKey: string, raw: "tentative" | "booked
 export async function clearHotel(stayKey: string) {
   const user = await requireUser();
   await db.delete(hotelSelections).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
+  refresh();
+}
+
+// ---------- What they actually paid ----------
+const paidSchema = z.coerce.number().int().min(0).max(100_000).nullable();
+
+/** Saves what a booked flight actually cost (null clears it) and marks it booked. */
+export async function setFlightPaid(legKey: string, raw: number | null) {
+  const user = await requireUser();
+  if (!LEG_KEY.test(legKey)) throw new Error("Bad leg");
+  const paidPrice = paidSchema.parse(raw);
+  await db
+    .update(flightSelections)
+    .set({ paidPrice, ...(paidPrice != null ? { status: "booked" } : {}), updatedAt: new Date() })
+    .where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, legKey)));
+  refresh();
+}
+
+/** Saves what a booked hotel stay actually cost in total (null clears it) and marks it booked. */
+export async function setHotelPaid(stayKey: string, raw: number | null) {
+  const user = await requireUser();
+  const paidPrice = paidSchema.parse(raw);
+  await db
+    .update(hotelSelections)
+    .set({ paidPrice, ...(paidPrice != null ? { status: "booked" } : {}), updatedAt: new Date() })
+    .where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
+  refresh();
+}
+
+const IATA = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Airport code, like LAX");
+const bookedFlightSchema = z.object({
+  airline: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2}$/, "Two-letter airline code, like DL"),
+  flightNumbers: z.string().trim().max(60),
+  via: z.string().trim().toUpperCase().max(30).optional(),
+  from: IATA,
+  to: IATA,
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  depart: z.string().regex(/^\d{2}:\d{2}$/),
+  arrive: z.string().regex(/^\d{2}:\d{2}$/),
+  price: z.coerce.number().int().min(0).max(100_000),
+});
+
+/** A flight they booked that the search didn't show (or booked elsewhere): saved as this leg's booked pick. */
+export async function addBookedFlight(legKey: string, fd: FormData) {
+  const user = await requireUser();
+  if (!LEG_KEY.test(legKey)) throw new Error("Bad leg");
+  const f = bookedFlightSchema.parse(Object.fromEntries(fd));
+  // An arrival clock time earlier than departure means it lands the next day (red-eye).
+  const arriveDate = f.arrive < f.depart ? new Date(Date.parse(`${f.date}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10) : f.date;
+  const departLocal = `${f.date}T${f.depart}`;
+  const arriveLocal = `${arriveDate}T${f.arrive}`;
+  const numbers = f.flightNumbers.split(/[\s,+/]+/).filter(Boolean).map((n) => (/^\d+$/.test(n) ? `${f.airline}${n}` : n.toUpperCase()));
+  const airlineName = AIRLINE_NAME[f.airline] ?? f.airline;
+  const via = (f.via ?? "").split(/[\s,]+/).filter((c) => /^[A-Z]{3}$/.test(c)).slice(0, 3);
+  const legs = Math.max(numbers.length, via.length + 1, 1);
+  const offer: FlightOffer = {
+    id: `manual-${crypto.randomUUID()}`,
+    provider: "manual",
+    price: f.price,
+    currency: "USD",
+    airline: f.airline,
+    airlineName,
+    from: f.from,
+    to: f.to,
+    departLocal,
+    arriveLocal,
+    durationMin: 0, // unknown: the two clocks can be in different time zones
+    stops: Math.max(0, numbers.length - 1, via.length),
+    segments: Array.from({ length: legs }, (_, i) => ({
+      carrier: f.airline,
+      carrierName: airlineName,
+      flightNumber: numbers[i] ?? "",
+      // Airports along the way: from, each connection, to.
+      from: i === 0 ? f.from : (via[i - 1] ?? ""),
+      to: i === legs - 1 ? f.to : (via[i] ?? ""),
+      departLocal: i === 0 ? departLocal : "",
+      arriveLocal: i === legs - 1 ? arriveLocal : "",
+      durationMin: 0,
+    })),
+    cabin: "economy",
+  };
+  await db
+    .insert(flightSelections)
+    .values({ userId: user.id, legKey, offer, status: "booked", paidPrice: f.price })
+    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "booked", paidPrice: f.price, updatedAt: new Date() } });
   refresh();
 }

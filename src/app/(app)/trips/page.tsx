@@ -93,7 +93,7 @@ export default async function TripsPage() {
                   </span>
                   <span className="text-muted-foreground">
                     {" "}
-                    · {p.offer.airlineName} {p.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtDay(p.offer.departLocal)} {fmtTime(p.offer.departLocal)} · {money(p.offer.price)}
+                    · {p.offer.airlineName} {p.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtDay(p.offer.departLocal)} {fmtTime(p.offer.departLocal)} · {money(p.paidPrice ?? p.offer.price)}
                   </span>
                 </span>
                 <Badge variant={p.status === "booked" ? "warning" : "info"}>{p.status === "booked" ? "Booked" : "Picked"}</Badge>

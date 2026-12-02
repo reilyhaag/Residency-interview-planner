@@ -18,6 +18,8 @@ import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls } from "./FlightButtons";
+import { BookedFlightForm } from "./BookedFlightForm";
+import { PaidPrice } from "@/components/PaidPrice";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
 const GROUND_LABEL = { drive: "Drive", transit: "Transit", rideshare: "Rideshare" } as const;
@@ -67,15 +69,23 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   // Alternate airports near each end (e.g. SFO/SJC/OAK), chosen with ?from= / ?to=.
   const nearOrigin = nearbyAirports(airportByCode(leg.fromAirport)!, 4, 120);
   const nearDest = nearbyAirports(airportByCode(leg.toAirport)!, 4, 120);
-  // Only the alternates offered below (each one is a paid search).
-  const pickFrom = (code: string | undefined, near: { iata: string }[], dflt: string) => airportByCode(near.some((a) => a.iata === code?.toUpperCase()) ? code : dflt)!;
-  const origin = pickFrom(sp.from, nearOrigin, leg.fromAirport!);
-  const dest = pickFrom(sp.to, nearDest, leg.toAirport!);
+  // One search covers every nearby airport at both ends (Google Flights takes several at once); the chips below
+  // only filter the results. A chosen airport must be one of those offered.
+  const chosen = (code: string | undefined, near: { iata: string }[]) => (code && near.some((a) => a.iata === code.toUpperCase()) ? code.toUpperCase() : null);
+  const fromFilter = chosen(sp.from, nearOrigin);
+  const toFilter = chosen(sp.to, nearDest);
+  const pickNow = s.picks.get(leg.key);
+  // For the ground options and the map: the filtered airport, else the picked flight's, else the nearest.
+  const origin = airportByCode(fromFilter ?? pickNow?.offer.from ?? leg.fromAirport)!;
+  const dest = airportByCode(toFilter ?? pickNow?.offer.to ?? leg.toAirport)!;
 
   let result: FlightSearchResult | null = null;
   let error: "failed" | "limit" | null = null;
   try {
-    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops }, user.id);
+    result = await searchFlights(
+      { from: nearOrigin.map((a) => a.iata).join(","), to: nearDest.map((a) => a.iata).join(","), date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops },
+      user.id,
+    );
   } catch (e) {
     if (e instanceof UsageLimitError) error = "limit";
     else {
@@ -83,9 +93,12 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
       error = "failed";
     }
   }
-  const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
+  const inFilter = (o: { from: string; to: string }) => (!fromFilter || o.from === fromFilter) && (!toFilter || o.to === toFilter);
+  const ranked = result ? rankOffers(result.offers.filter(inFilter), leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
   const fitting = ranked.filter((o) => o.fits);
   const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
+  const hidden = ranked.length - shown.length;
+  const countAt = (which: "from" | "to", code: string) => (result?.offers ?? []).filter((o) => o[which] === code).length;
   const pick = s.picks.get(leg.key);
   const tight = windowTooShort(leg);
 
@@ -126,16 +139,21 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   ];
 
   const lounges = LOUNGE_SITES.filter((x) => x.airport === origin.iata);
-  const airportChip = (a: { iata: string; km?: number }, which: "from" | "to", selected: boolean) => {
-    const q = new URLSearchParams({ key: leg.key, ...(which === "from" ? { from: a.iata, to: dest.iata } : { from: origin.iata, to: a.iata }) });
+  // Filter chips: "Any" or one airport at that end; the other end's filter and "show all" carry over.
+  const airportChip = (code: string | null, which: "from" | "to") => {
+    const next = { from: which === "from" ? code : fromFilter, to: which === "to" ? code : toFilter };
+    const q = new URLSearchParams({ key: leg.key, ...(next.from ? { from: next.from } : {}), ...(next.to ? { to: next.to } : {}), ...(sp.all ? { all: "1" } : {}) });
+    const selected = (which === "from" ? fromFilter : toFilter) === code;
+    const n = code ? countAt(which, code) : null;
     return (
       <Link
-        key={a.iata}
+        key={code ?? "any"}
         href={`/trips/leg?${q}`}
         className={cn("rounded-full border px-3 py-1 text-sm", selected ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted")}
         aria-current={selected ? "true" : undefined}
       >
-        {a.iata}
+        {code ?? "Any"}
+        {n != null && result && !result.sample && <span className="ml-1 opacity-70">{n}</span>}
       </Link>
     );
   };
@@ -197,16 +215,24 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           <CardContent className="flex flex-wrap items-center gap-4">
             <div className="flex-1">
               <p className="text-lg">
-                {fmtTime(pick.offer.departLocal)} → {fmtTime(pick.offer.arriveLocal)} · {money(pick.offer.price)}
+                {fmtDay(pick.offer.departLocal)} · {fmtTime(pick.offer.departLocal)} → {fmtTime(pick.offer.arriveLocal)} · {money(pick.paidPrice ?? pick.offer.price)}
+                {pick.paidPrice != null && <span className="ml-1 text-sm text-muted-foreground">paid</span>}
               </p>
               <p className="text-sm text-muted-foreground">
                 {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {pick.offer.from} → {pick.offer.to}
+                {pick.offer.provider === "manual" && " · entered by you"}
+                {pick.paidPrice != null && pick.offer.provider !== "manual" && pick.paidPrice !== pick.offer.price && ` · searched at ${money(pick.offer.price)}`}
               </p>
             </div>
             <PickControls legKey={leg.key} booked={pick.status === "booked"} />
+            <div className="basis-full">
+              <PaidPrice kind="flight" pickKey={leg.key} paid={pick.paidPrice} quoted={pick.offer.price} />
+            </div>
           </CardContent>
         </Card>
       )}
+
+      <BookedFlightForm legKey={leg.key} from={origin.iata} to={dest.iata} date={leg.date} />
 
       <div className="flex flex-wrap items-start gap-5">
         <Card className="min-w-0 flex-[999_1_36rem] gap-0 py-0">
@@ -216,11 +242,16 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               {!sp.all && fitting.length > 0 ? " that fit" : ""}
             </CardTitle>
             <CardDescription className="flex flex-wrap items-center gap-2">
-              From {nearOrigin.map((a) => airportChip(a, "from", a.iata === origin.iata))} to {nearDest.map((a) => airportChip(a, "to", a.iata === dest.iata))}
+              From {airportChip(null, "from")}
+              {nearOrigin.map((a) => airportChip(a.iata, "from"))} to {airportChip(null, "to")}
+              {nearDest.map((a) => airportChip(a.iata, "to"))}
             </CardDescription>
             <CardAction>
-              <Link href={`/trips/leg?${new URLSearchParams({ key: leg.key, from: origin.iata, to: dest.iata, ...(sp.all ? {} : { all: "1" }) })}`} className="text-sm underline">
-                {sp.all ? "Only ones that fit" : "Show all"}
+              <Link
+                href={`/trips/leg?${new URLSearchParams({ key: leg.key, ...(fromFilter ? { from: fromFilter } : {}), ...(toFilter ? { to: toFilter } : {}), ...(sp.all ? {} : { all: "1" }) })}`}
+                className="text-sm underline"
+              >
+                {sp.all ? "Only ones that fit" : hidden > 0 ? `Show all (${hidden} more outside your times)` : "Show all"}
               </Link>
             </CardAction>
           </CardHeader>

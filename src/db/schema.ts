@@ -189,6 +189,8 @@ export const flightSelections = pgTable(
     legKey: text("leg_key").notNull(),
     offer: jsonb("offer").$type<FlightOffer>().notNull(),
     status: text("status").notNull().default("tentative"), // tentative | booked
+    /** What they actually paid, once booked (whole dollars). Overrides the searched fare everywhere. */
+    paidPrice: integer("paid_price"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
   },
@@ -207,6 +209,8 @@ export const hotelSelections = pgTable(
     checkOut: text("check_out").notNull(),
     hotel: jsonb("hotel").$type<HotelOption>().notNull(),
     status: text("status").notNull().default("tentative"), // tentative | booked
+    /** What the whole stay actually cost, once booked (whole dollars). */
+    paidPrice: integer("paid_price"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
   },

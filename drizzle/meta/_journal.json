@@ -43,6 +43,13 @@
       "when": 1796192270555,
       "tag": "0005_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796195542089,
+      "tag": "0006_paid_prices",
+      "breakpoints": true
     }
   ]
 }

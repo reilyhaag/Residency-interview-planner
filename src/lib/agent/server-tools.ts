@@ -44,7 +44,7 @@ export const serverTools = [
             .filter((x) => x.tripIndex === t.index)
             .map((x) => {
               const h = s.hotelPicks.get(x.key);
-              return { key: x.key, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: h ? { name: h.hotel.name, total: h.hotel.total, nightly: h.hotel.nightly, status: h.status } : null };
+              return { key: x.key, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: h ? { name: h.hotel.name, total: h.paidPrice ?? h.hotel.total, paid: h.paidPrice != null, nightly: h.hotel.nightly, status: h.status } : null };
             }),
           interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, arriveBy: x.arriveBy, freeFrom: x.freeFrom })),
           legs: t.legs.map((l) => {
@@ -58,7 +58,7 @@ export const serverTools = [
               leaveAfter: l.earliestDepart,
               arriveBy: l.latestArrive,
               windowTooShort: windowTooShort(l),
-              picked: pick ? { airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.offer.price, status: pick.status } : null,
+              picked: pick ? { airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.paidPrice ?? pick.offer.price, paid: pick.paidPrice != null, status: pick.status } : null,
               estimatedFare: l.mode === "fly" && !pick ? estimatedFare(l) : undefined,
             };
           }),

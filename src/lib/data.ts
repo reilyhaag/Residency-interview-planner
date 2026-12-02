@@ -155,7 +155,7 @@ export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
     .map((l) => {
       const pick = s.picks.get(l.key);
       return pick
-        ? { legKey: l.key, date: l.date, price: pick.offer.price, airline: pick.offer.airline, departures: airportsTouched(pick.offer), picked: true }
+        ? { legKey: l.key, date: l.date, price: flightPrice(pick), airline: pick.offer.airline, departures: airportsTouched(pick.offer), picked: true }
         : { legKey: l.key, date: l.date, price: estimatedFare(l), airline: null, departures: l.fromAirport ? [l.fromAirport] : [], picked: false };
     });
 }
@@ -232,6 +232,8 @@ export async function listPeople(): Promise<{ email: string; status: "member" | 
 /** Hotel cost for a stay: the picked hotel's total (or nightly x nights), else a typical rate. */
 export function stayCost(s: SeasonPlan, stay: Stay) {
   const h = s.hotelPicks.get(stay.key)?.hotel;
+  const pick = s.hotelPicks.get(stay.key);
+  if (pick?.paidPrice != null) return pick.paidPrice;
   if (h) return h.total ?? (h.nightly ?? DEFAULT_NIGHTLY) * stay.nights;
   return DEFAULT_NIGHTLY * stay.nights;
 }
@@ -253,7 +255,7 @@ export type CostSummary = {
 export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
   const legs = s.legs.filter((l) => l.mode === "fly" && (tripIndex == null || l.tripIndex === tripIndex));
   const stays = s.stays.filter((x) => tripIndex == null || x.tripIndex === tripIndex);
-  const airfare = legs.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
+  const airfare = legs.reduce((n, l) => n + (s.picks.has(l.key) ? flightPrice(s.picks.get(l.key)!) : estimatedFare(l)), 0);
   const hotels = stays.reduce((n, x) => n + stayCost(s, x), 0);
   const flightsPicked = legs.filter((l) => s.picks.has(l.key)).length;
   const staysPicked = stays.filter((x) => s.hotelPicks.has(x.key)).length;
@@ -299,15 +301,21 @@ async function resolveLocations(rows: InterviewRow[]) {
       Object.assign(r.interview, { lat: g.lat, lng: g.lng });
     },
   );
-  const programsToFind = new Map(live.filter((r) => r.interview.lat == null && !r.program.address && r.program.state).map((r) => [r.program.id, r.program]));
+  // Programs with no exact address yet. That includes ones pasted in while Google couldn't be reached: saved with
+  // just the pasted name and no city or state, so they had no location and no flights at all.
+  const programsToFind = new Map(
+    live.filter((r) => r.interview.lat == null && !r.program.address && (r.program.state || r.program.lat == null)).map((r) => [r.program.id, r.program]),
+  );
   await eachLimited([...programsToFind.values()], 4, async (p) => {
     const hits = await searchHospitals([p.hospital ?? p.name, p.city, p.state].filter(Boolean).join(", "));
     // Trust a hit only near where we expected the program (the same metro), so a same-named hospital elsewhere doesn't win.
     const near = (h: { lat: number; lng: number }) => p.lat == null || p.lng == null || Math.hypot(h.lat - p.lat, (h.lng - p.lng) * 0.8) < 0.5;
     const hit = hits.find(near);
     if (!hit) return;
-    await db.update(programs).set({ address: hit.address, lat: hit.lat, lng: hit.lng }).where(eq(programs.id, p.id));
-    for (const r of rows) if (r.program.id === p.id) Object.assign(r.program, { address: hit.address, lat: hit.lat, lng: hit.lng });
+    // Fill in a missing city and state too, so the program reads right and its time zone is known.
+    const found = { address: hit.address, lat: hit.lat, lng: hit.lng, ...(p.state ? {} : { city: hit.city, state: hit.state, hospital: p.hospital ?? hit.name }) };
+    await db.update(programs).set(found).where(eq(programs.id, p.id));
+    for (const r of rows) if (r.program.id === p.id) Object.assign(r.program, found);
   });
 }
 
@@ -329,3 +337,6 @@ async function roadLookup(home: Home, planned: PlannerInterview[]): Promise<Home
   const found = await roadTrips(drivable).catch(() => new Map());
   return (a, b) => found.get(roadKey(a, b)) ?? null;
 }
+
+/** A picked flight's cost: what they paid once they've entered it, else the fare when they picked it. */
+export const flightPrice = (pick: Pick<FlightSelection, "paidPrice" | "offer">) => pick.paidPrice ?? pick.offer.price;

@@ -16,7 +16,8 @@ export type FlightSegment = {
 export type FlightOffer = {
   /** Provider's id for this result. Fares change; check the airline's site before booking. */
   id: string;
-  provider: "google" | "duffel" | "sample";
+  /** "manual": a flight they booked themselves and typed in. */
+  provider: "google" | "duffel" | "sample" | "manual";
   price: number;
   currency: string;
   /** The airline selling the ticket (what earns co-brand card points). */
@@ -59,6 +60,8 @@ export function airportsTouched(o: Pick<FlightOffer, "segments">): string[] {
     if (i === 0) out.push(s.from);
     out.push(s.to);
   });
+  // Flights typed in by hand can leave an airport blank.
+  for (let i = out.length - 1; i >= 0; i--) if (!out[i]) out.splice(i, 1);
   // The final arrival airport is rarely a lounge stop; departures and connections are.
   return out.slice(0, -1);
 }
