@@ -27,13 +27,18 @@ should be.
 | `DUFFEL_ACCESS_TOKEN` | Optional alternative flight source | app.duffel.com (live account for real airlines) |
 | `GOOGLE_MAPS_API_KEY` | Drive/transit times, addresses, hospital search | Google Cloud → Routes API, Geocoding API, Places API (New) |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Google map tiles | Google Cloud → Maps JavaScript API, restricted by HTTP referrer. Set **before** building |
+| `SERPAPI_DAILY_CAP` | Optional: app-wide uncached SerpApi searches a day (default 300) | Your SerpApi plan |
+| `GOOGLE_DAILY_CAP` | Optional: app-wide uncached Google Maps calls a day (default 3000) | Your Google budget |
+| `SIGNIN_EMAIL_DAILY_CAP` | Optional: sign-in emails a day (default 90) | Under your Resend quota |
 | `COPILOTKIT_TELEMETRY_DISABLED` | Optional | `true` |
 
 Sign-up is invite-only: admins (`ADMIN_EMAILS`) invite people from the Home base page, and only admins, invited
-people and existing accounts get sign-in links.
+people and existing accounts get sign-in links. Withdrawing an invite also cancels a link already emailed; Remove
+deletes a member's account and plans (admins can't be removed there).
 
-Production refuses to start without `AUTH_URL` and `AUTH_RESEND_KEY` (see `src/lib/env-check.ts`), so a missing
-setting fails the deploy visibly rather than half-working.
+Production refuses to start without `AUTH_URL`, `AUTH_RESEND_KEY`, `AUTH_SECRET` or `DATABASE_URL` (see
+`src/lib/env-check.ts`), so a missing setting fails the deploy visibly rather than half-working. An empty
+`ADMIN_EMAILS` is logged as a warning.
 
 ## Deploys and migrations
 
@@ -45,13 +50,28 @@ migration stops the new deployment; with the healthcheck set, Railway keeps serv
 Schema changes: edit `src/db/schema.ts`, run `npm run db:generate`, read the SQL, commit both. CI fails if they
 disagree. Keep migrations additive while old code is still serving.
 
+## Limits
+
+Paid services have daily caps counted in Postgres (`usage_counters`, `src/lib/usage.ts`): per person, 80 uncached
+flight and hotel searches, 60 helper messages, and 25 pasted schedules read by Claude (after that, the rule-based
+reader); app-wide, the SerpApi and Google caps above. Sign-in emails: one a minute and 3 an hour / 10 a day per
+address, 30 an hour per IP, and the app-wide daily cap. Imports take up to 60 interviews at a time.
+
+## Security headers
+
+Pages get a per-request nonce Content-Security-Policy from `src/proxy.ts` (`src/lib/csp.ts`): only the app's own
+scripts run. Google Maps needs `'unsafe-eval'`, so that's allowed only when `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` is set.
+
 ## Costs and caching
 
 - Flight searches are cached for 6 hours per route and date (`api_cache`), so reopening a leg doesn't use another
   search. The app never books: you book on the airline's site.
 - Google Routes results are cached for 7 days per place pair and hour; geocodes for 90 days; Places searches 30 days.
-- The Claude helper keeps conversations in `agent_threads`, deletes a user's threads untouched for 30 days, and
-  compacts long ones. `AGENT_MODEL` picks the model.
+- The Claude helper keeps conversations in `agent_threads` and compacts long ones; ones untouched for 30 days are
+  deleted when that person starts a new one and for everyone at each deploy. Only the newest 4 photos in a
+  conversation are kept. `AGENT_MODEL` picks the model.
+- Each deploy also clears cache rows older than 90 days and usage counters older than a week. A failed Google
+  lookup isn't cached; an address Google can't find is cached for a day.
 
 ## Healthcheck, logs, backups
 

@@ -121,7 +121,7 @@ export const programs = pgTable(
     source: text("source").notNull().default("seed"),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
   },
-  (t) => [index("programs_state_idx").on(t.state)],
+  (t) => [index("programs_state_idx").on(t.state), index("programs_specialty_idx").on(t.specialty), index("programs_created_by_idx").on(t.createdBy)],
 );
 export type Program = typeof programs.$inferSelect;
 
@@ -229,12 +229,28 @@ export const apiCache = pgTable("api_cache", {
   fetchedAt: timestamp("fetched_at", { mode: "date" }).notNull().defaultNow(),
 });
 
+// ---------- Daily usage of paid services, and sign-in email limits (lib/usage.ts) ----------
+export const usageCounters = pgTable(
+  "usage_counters",
+  {
+    key: text("key").notNull(), // "user:<id>", "app", "email:<address>"
+    bucket: text("bucket").notNull(), // a day (YYYY-MM-DD) or an hour (YYYY-MM-DDTHH)
+    kind: text("kind").notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.bucket, t.kind] })],
+);
+
 // ---------- Helper conversations (same shape as doctor-tracker) ----------
-export const agentThreads = pgTable("agent_threads", {
-  id: text("id").primaryKey(), // AG-UI threadId
-  userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
-  messages: jsonb("messages").$type<unknown[]>().notNull().default([]),
-  seenIds: jsonb("seen_ids").$type<string[]>().notNull().default([]),
-  pendingResults: jsonb("pending_results").$type<unknown[]>().notNull().default([]),
-  updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
-});
+export const agentThreads = pgTable(
+  "agent_threads",
+  {
+    id: text("id").primaryKey(), // AG-UI threadId
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    messages: jsonb("messages").$type<unknown[]>().notNull().default([]),
+    seenIds: jsonb("seen_ids").$type<string[]>().notNull().default([]),
+    pendingResults: jsonb("pending_results").$type<unknown[]>().notNull().default([]),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [index("agent_threads_user_idx").on(t.userId, t.updatedAt)],
+);

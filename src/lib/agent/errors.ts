@@ -9,6 +9,7 @@ export type HelperErrorCode =
   | "signin" // the session expired
   | "offline" // the browser is offline
   | "unavailable" // the helper isn't set up (bad or missing API key)
+  | "limit" // today's allowance of helper messages is used up
   | "generic";
 
 /** The run's error message carries the code after this prefix, e.g. "helper:busy". */
@@ -29,6 +30,7 @@ export const HELPER_ERROR_TEXT: Record<HelperErrorCode, string> = {
   signin: "You've been signed out. Please sign in again.",
   offline: "You're not connected to the internet. Check the connection, then try again.",
   unavailable: "The helper isn't working right now. Please try again later.",
+  limit: "You've used today's helper messages. It resets tomorrow; everything else in the app still works.",
   generic: "Sorry, something went wrong on my side. Please try again.",
 };
 

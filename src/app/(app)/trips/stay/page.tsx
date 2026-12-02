@@ -7,6 +7,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
+import { UsageLimitError } from "@/lib/usage";
 import type { HotelSearchResult } from "@/lib/hotel-types";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { HotelPickControls, PickHotelButton } from "./HotelButtons";
@@ -23,10 +24,12 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
   const day = interviewDay(row.events);
 
   let result: HotelSearchResult | null = null;
+  let limited = false;
   try {
-    result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut });
+    result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut }, user.id);
   } catch (e) {
-    console.error("[hotels] search failed", e);
+    if (e instanceof UsageLimitError) limited = true;
+    else console.error("[hotels] search failed", e);
   }
   const hotels = result ? rankHotels(result.hotels).slice(0, 15) : [];
   const pick = s.hotelPicks.get(stay.key);
@@ -89,7 +92,11 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
           )}
         </CardHeader>
         {result?.sample && <p className="border-t bg-status-warning px-6 py-2 text-sm text-status-warning-foreground">Sample hotels for trying the app. Add a SerpApi key for real Google Hotels results.</p>}
-        {!result && <p className="border-t px-6 py-4 text-sm text-muted-foreground">The hotel search didn&apos;t answer. Try again in a minute, or use Google Hotels.</p>}
+        {!result && (
+          <p className="border-t px-6 py-4 text-sm text-muted-foreground">
+            {limited ? "You've reached today's limit of new hotel searches. Searches you've already run still work." : "The hotel search didn't answer. Try again in a minute, or use Google Hotels."}
+          </p>
+        )}
         <ul>
           {hotels.map((h) => (
             <li key={h.id} className="flex flex-wrap items-center gap-4 border-t px-6 py-3.5">
@@ -101,7 +108,7 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
               )}
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
-                  {h.link ? (
+                  {h.link && /^https:\/\//.test(h.link) ? (
                     <a href={h.link} target="_blank" rel="noreferrer" className="hover:underline">
                       {h.name}
                     </a>

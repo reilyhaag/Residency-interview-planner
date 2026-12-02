@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,13 +9,34 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, pickHotel } from "@/lib/actions";
+import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, interviewNames, pickHotel } from "@/lib/actions";
 import type { proposeEventsSchema, proposeHomeBaseSchema, proposeHotelSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
 import { EVENT_LABEL, fmtDay, fmtTime, money } from "@/lib/format";
 import { usePendingAnswer } from "./pending-answer";
 
 type Status = "inProgress" | "executing" | "complete";
 type CardProps<T> = { args: Partial<T>; status: Status; respond?: (r: unknown) => Promise<void>; result?: string };
+
+/**
+ * The real names of the person's interviews, from the server. Cards title themselves with these rather than the
+ * label the model wrote, so a card can't say "Update HSS" while pointing at another interview. undefined while
+ * loading; an id that isn't theirs has no name, and its card can't be applied.
+ */
+let namesPromise: Promise<Record<string, string>> | null = null;
+function useInterviewNames() {
+  const [names, setNames] = useState<Record<string, string>>();
+  useEffect(() => {
+    namesPromise ??= interviewNames().finally(() => setTimeout(() => (namesPromise = null), 5000));
+    let live = true;
+    namesPromise.then((n) => live && setNames(n)).catch(() => live && setNames({}));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return names;
+}
+const nameOf = (names: Record<string, string> | undefined, id: string | undefined) => (!id ? undefined : names ? (names[id] ?? null) : undefined);
+const titleName = (n: string | null | undefined) => (n === undefined ? "…" : n === null ? "an interview that isn't on your list" : n);
 
 /** Shared frame: title, body, Apply / Not now. Typing in the chat while it waits answers it instead. */
 function Proposal({
@@ -139,12 +160,13 @@ export function InterviewsCard(p: CardProps<z.infer<typeof proposeInterviewsSche
 
 export function EventsCard(p: CardProps<z.infer<typeof proposeEventsSchema>>) {
   const events = p.args.events ?? [];
+  const name = nameOf(useInterviewNames(), p.args.interviewId);
   return (
     <Proposal
       {...p}
-      title={`Add to ${p.args.interviewLabel ?? "interview"}`}
+      title={`Add to ${titleName(name)}`}
       applyLabel="Add"
-      ready={!!p.args.interviewId && events.length > 0}
+      ready={!!name && events.length > 0}
       apply={() => agentAddEvents(p.args.interviewId!, events.map((e) => ({ ...e, inPerson: e.inPerson ?? true })))}
     >
       <ul className="space-y-0.5">{events.map((e, k) => <EventLine key={k} e={e} />)}</ul>
@@ -161,12 +183,13 @@ export function InterviewUpdateCard(p: CardProps<z.infer<typeof proposeInterview
     a.continueFromPrevious && ["From the interview before", { auto: "Automatic", stay: "Stay on the road", home: "Go home" }[a.continueFromPrevious]],
     a.notes !== undefined && ["Notes", a.notes || "(cleared)"],
   ].filter(Boolean) as [string, string][];
+  const name = nameOf(useInterviewNames(), a.interviewId);
   return (
     <Proposal
       {...p}
-      title={`Update ${a.interviewLabel ?? "interview"}`}
+      title={`Update ${titleName(name)}`}
       applyLabel="Save"
-      ready={!!a.interviewId}
+      ready={!!name}
       apply={() => agentUpdateInterview(a.interviewId!, { status: a.status, address: a.address, airport: a.airport, notes: a.notes, continueFromPrevious: a.continueFromPrevious })}
     >
       {a.why && <p>{a.why}</p>}
@@ -186,14 +209,16 @@ export function TripPlanCard(p: CardProps<z.infer<typeof proposeTripPlanSchema>>
   const a = p.args;
   const flights = a.flights ?? [];
   const total = flights.reduce((n, f) => n + (f.offer?.price ?? 0), 0);
+  const names = useInterviewNames();
+  const gapsOk = !names || (a.gaps ?? []).every((g) => !!names[g.interviewId]);
   return (
-    <Proposal {...p} title={a.title ?? "Trip plan"} apply={() => agentApplyTripPlan({ gaps: a.gaps?.map((g) => ({ interviewId: g.interviewId, stay: g.stay })), flights })}>
+    <Proposal {...p} title={a.title ?? "Trip plan"} ready={!!names && gapsOk} apply={() => agentApplyTripPlan({ gaps: a.gaps?.map((g) => ({ interviewId: g.interviewId, stay: g.stay })), flights })}>
       {a.summary && <p>{a.summary}</p>}
       {!!a.gaps?.length && (
         <ul className="space-y-0.5">
           {a.gaps.map((g) => (
             <li key={g.interviewId}>
-              <span className="text-muted-foreground">Before {g.label}:</span> {g.stay === true ? "stay on the road" : g.stay === false ? "go home" : "automatic"}
+              <span className="text-muted-foreground">Before {titleName(nameOf(names, g.interviewId))}:</span> {g.stay === true ? "stay on the road" : g.stay === false ? "go home" : "automatic"}
             </li>
           ))}
         </ul>
@@ -236,8 +261,9 @@ export function HomeBaseCard(p: CardProps<z.infer<typeof proposeHomeBaseSchema>>
 export function HotelCard(p: CardProps<z.infer<typeof proposeHotelSchema>>) {
   const a = p.args;
   const h = a.hotel;
+  const name = nameOf(useInterviewNames(), a.stay?.key?.split("@")[0]);
   return (
-    <Proposal {...p} title={`Hotel for ${a.interviewLabel ?? "your stay"}`} applyLabel="Pick" ready={!!(a.stay && h?.name)} apply={() => pickHotel(a.stay!, h as never)}>
+    <Proposal {...p} title={`Hotel for ${titleName(name)}`} applyLabel="Pick" ready={!!(a.stay && h?.name && name)} apply={() => pickHotel(a.stay!, h as never)}>
       {h?.name && <p className="font-medium">{h.name}</p>}
       {a.stay && (
         <p className="text-muted-foreground">

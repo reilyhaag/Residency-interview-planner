@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { apiCache } from "@/db/schema";
 import { distanceKm, kmToMiles, type LatLng } from "@/lib/geo";
+import { spend } from "@/lib/usage";
 
 /**
  * Google Maps Platform, server side: Routes API (drive and transit), Geocoding API and Places API (New).
@@ -12,15 +13,30 @@ import { distanceKm, kmToMiles, type LatLng } from "@/lib/geo";
 const KEY = () => process.env.GOOGLE_MAPS_API_KEY;
 export const hasGoogleMaps = () => !!KEY();
 
-async function cached<T>(key: string, maxAgeMs: number, load: () => Promise<T>): Promise<T> {
-  const [hit] = await db.select().from(apiCache).where(eq(apiCache.key, key));
-  if (hit && Date.now() - hit.fetchedAt.getTime() < maxAgeMs) return hit.data as T;
-  const data = await load();
-  await db
-    .insert(apiCache)
-    .values({ key, data: data as object, fetchedAt: new Date() })
-    .onConflictDoUpdate({ target: apiCache.key, set: { data: data as object, fetchedAt: new Date() } });
-  return data;
+/**
+ * Cached Google calls. Each paid call counts against the app's daily Google allowance (lib/usage.ts). Failures
+ * aren't cached (a quota error or a bad key shouldn't stick for a week); an answer that's empty ("no such
+ * address") is cached for `missAgeMs` so it isn't re-billed on every save. `load` returns `cache: false` for an
+ * answer that's only partly there, to use now and ask again next time.
+ */
+type Stored<T> = { v: T; miss: boolean };
+async function cached<T>(key: string, maxAgeMs: number, load: () => Promise<{ value: T; cache?: boolean }>, missAgeMs = 86_400_000): Promise<T> {
+  const k = `v2:${key}`;
+  const [hit] = await db.select().from(apiCache).where(eq(apiCache.key, k));
+  if (hit) {
+    const stored = hit.data as Stored<T>;
+    if (Date.now() - hit.fetchedAt.getTime() < (stored.miss ? missAgeMs : maxAgeMs)) return stored.v;
+  }
+  await spend(null, "google");
+  const { value, cache = true } = await load();
+  if (cache) {
+    const data: Stored<T> = { v: value, miss: value == null || (Array.isArray(value) && !value.length) };
+    await db
+      .insert(apiCache)
+      .values({ key: k, data, fetchedAt: new Date() })
+      .onConflictDoUpdate({ target: apiCache.key, set: { data, fetchedAt: new Date() } });
+  }
+  return value;
 }
 
 // ---------- Routes ----------
@@ -110,9 +126,16 @@ export async function groundOptions(from: LatLng, to: LatLng, when?: { depart?: 
     // Cached by place and hour, so re-opening a trip doesn't re-bill.
     const hour = (when?.arrive ?? when?.depart)?.toISOString().slice(0, 13) ?? "now";
     const k = `routes:${from.lat.toFixed(4)},${from.lng.toFixed(4)}>${to.lat.toFixed(4)},${to.lng.toFixed(4)}@${hour}`;
-    const [d, t] = await cached(k, 7 * 86_400_000, async () =>
-      Promise.all([computeRoute(from, to, "DRIVE", when).catch(() => undefined), computeRoute(from, to, "TRANSIT", when).catch(() => undefined)]),
-    );
+    // A failed lookup falls back to estimates now and is asked again next time; only full answers are kept.
+    const [d, t] = await cached(k, 7 * 86_400_000, async () => {
+      const [dr, tr] = await Promise.allSettled([computeRoute(from, to, "DRIVE", when), computeRoute(from, to, "TRANSIT", when)]);
+      for (const r of [dr, tr]) if (r.status === "rejected") console.error("[maps] route lookup failed:", r.reason instanceof Error ? r.reason.message : r.reason);
+      const value = [dr.status === "fulfilled" ? dr.value : undefined, tr.status === "fulfilled" ? tr.value : undefined] as const;
+      return { value, cache: dr.status === "fulfilled" && tr.status === "fulfilled" };
+    }).catch((e) => {
+      console.error("[maps] routes unavailable:", e instanceof Error ? e.message : e);
+      return [undefined, undefined] as const;
+    });
     const dMiles = d?.distanceMeters ? d.distanceMeters / 1609.34 : straightMiles * 1.3;
     drive = { mode: "drive", minutes: d ? secs(d.duration) : Math.round((straightMiles * 1.3) / 0.6), miles: round1(dMiles), estimated: !d, mapsUrl: driveUrl };
     if (t?.duration) {
@@ -158,9 +181,11 @@ export async function geocode(address: string): Promise<(LatLng & { formatted: s
   return cached(`geocode:${address.trim().toLowerCase()}`, 90 * 86_400_000, async () => {
     const url = `https://maps.googleapis.com/maps/api/geocode/json?region=us&address=${encodeURIComponent(address)}&key=${KEY()}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    const body = (await res.json()) as { results?: { formatted_address: string; geometry: { location: LatLng } }[] };
+    const body = (await res.json()) as { status?: string; error_message?: string; results?: { formatted_address: string; geometry: { location: LatLng } }[] };
+    // ZERO_RESULTS is an answer (cached briefly); REQUEST_DENIED, OVER_QUERY_LIMIT and the like are failures.
+    if (body.status !== "OK" && body.status !== "ZERO_RESULTS") throw new Error(`Geocoding ${body.status}: ${(body.error_message ?? "").slice(0, 200)}`);
     const r = body.results?.[0];
-    return r ? { lat: r.geometry.location.lat, lng: r.geometry.location.lng, formatted: r.formatted_address } : null;
+    return { value: r ? { lat: r.geometry.location.lat, lng: r.geometry.location.lng, formatted: r.formatted_address } : null };
   });
 }
 
@@ -193,7 +218,7 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
     });
     if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const body = (await res.json()) as PlacesResponse;
-    return (body.places ?? [])
+    const value = (body.places ?? [])
       .filter((p) => p.location)
       .map((p) => {
         const comp = (t: string) => p.addressComponents?.find((c) => c.types.includes(t))?.shortText ?? "";
@@ -208,5 +233,6 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
           website: p.websiteUri,
         };
       });
+    return { value };
   });
 }

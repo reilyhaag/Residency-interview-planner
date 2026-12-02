@@ -5,9 +5,10 @@ import { rankHotels, searchHotels } from "@/lib/hotels";
 import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { searchFlights } from "@/lib/flights";
 import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
-import { airportByCode } from "@/lib/geo";
+import { airportByCode, distanceKm } from "@/lib/geo";
+import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
-import { rankOffers, windowTooShort } from "@/lib/itinerary";
+import { daysBetween, rankOffers, windowTooShort } from "@/lib/itinerary";
 import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
 import { LOUNGES_CHECKED, TERMS_CHECKED } from "@/lib/cards/catalog";
 import { localToInstant, tzForState } from "@/lib/timezones";
@@ -112,7 +113,23 @@ export const serverTools = [
       const s = await getSeasonPlan(user.userId);
       const leg = s.legs.find((l) => l.key === leg_key);
       if (!leg || !leg.fromAirport || !leg.toAirport) return "No such flying leg. Call get_season for leg keys.";
-      const result = await searchFlights({ from: from ?? leg.fromAirport, to: to ?? leg.toAirport, date: date ?? leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
+      const near = (code: string | undefined, base: string) => {
+        if (!code) return base;
+        const a = airportByCode(code);
+        const b = airportByCode(base);
+        return a && b && distanceKm(a, b) <= 200 ? a.iata : null;
+      };
+      const f = near(from, leg.fromAirport);
+      const t = near(to, leg.toAirport);
+      if (!f || !t) return "Alternate airports must be within about 120 miles of the leg's own.";
+      if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Math.abs(daysBetween(leg.date, date)) > 2)) return "Other days must be within two days of the leg's date.";
+      let result;
+      try {
+        result = await searchFlights({ from: f, to: t, date: date ?? leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops }, user.userId);
+      } catch (e) {
+        if (e instanceof UsageLimitError) return "Today's limit of new flight searches is used up. Searches already run still work; say so and suggest the Google Flights links on the leg page.";
+        throw e;
+      }
       const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines).slice(0, 8);
       return {
         sampleFares: result.sample,
@@ -135,7 +152,13 @@ export const serverTools = [
       if (!stay) return "No such stay. Call without stay_key to list them.";
       const row = s.rows.find((r) => r.interview.id === stay.interviewId)!;
       const place = row.interview.address || [row.program.hospital ?? row.program.name, row.program.city, row.program.state].filter(Boolean).join(", ");
-      const result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut });
+      let result;
+      try {
+        result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut }, user.userId);
+      } catch (e) {
+        if (e instanceof UsageLimitError) return "Today's limit of new hotel searches is used up. Say so; searches already run still work.";
+        throw e;
+      }
       return { stay: { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, nights: stay.nights, near: place }, sample: result.sample, hotels: rankHotels(result.hotels).slice(0, 8) };
     },
   }),

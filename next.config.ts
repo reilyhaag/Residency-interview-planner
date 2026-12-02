@@ -1,14 +1,16 @@
 import type { NextConfig } from "next";
 
 /**
- * Sent on every response. The CSP only covers framing, plugins and <base> (same as doctor-tracker): a script-src
- * policy needs per-request nonces for Next's inline scripts, and map tiles load from a configurable host.
+ * Sent on every response. Pages also get a full nonce-based policy from src/proxy.ts (lib/csp.ts); this one covers
+ * everything else (API routes, assets) with framing, plugins and <base>.
  */
 const securityHeaders = [
   { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // Nothing in the app uses the camera, microphone, location, payments or USB; photos come from a file picker.
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" },
   ...(process.env.NODE_ENV === "production"
     ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
     : []),

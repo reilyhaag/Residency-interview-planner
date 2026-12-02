@@ -14,6 +14,7 @@ import { localToInstant, tzForState } from "@/lib/timezones";
 import { LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls } from "./FlightButtons";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
@@ -62,18 +63,23 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const toName = toStop ? labels.get(toStop.interviewId) : "Home";
 
   // Alternate airports near each end (e.g. SFO/SJC/OAK), chosen with ?from= / ?to=.
-  const origin = airportByCode(sp.from) ?? airportByCode(leg.fromAirport)!;
-  const dest = airportByCode(sp.to) ?? airportByCode(leg.toAirport)!;
   const nearOrigin = nearbyAirports(airportByCode(leg.fromAirport)!, 4, 120);
   const nearDest = nearbyAirports(airportByCode(leg.toAirport)!, 4, 120);
+  // Only the alternates offered below (each one is a paid search).
+  const pickFrom = (code: string | undefined, near: { iata: string }[], dflt: string) => airportByCode(near.some((a) => a.iata === code?.toUpperCase()) ? code : dflt)!;
+  const origin = pickFrom(sp.from, nearOrigin, leg.fromAirport!);
+  const dest = pickFrom(sp.to, nearDest, leg.toAirport!);
 
   let result: FlightSearchResult | null = null;
-  let error = false;
+  let error: "failed" | "limit" | null = null;
   try {
-    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops });
+    result = await searchFlights({ from: origin.iata, to: dest.iata, date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops }, user.id);
   } catch (e) {
-    console.error("[flights] search failed", e);
-    error = true;
+    if (e instanceof UsageLimitError) error = "limit";
+    else {
+      console.error("[flights] search failed", e);
+      error = "failed";
+    }
   }
   const ranked = result ? rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
   const fitting = ranked.filter((o) => o.fits);
@@ -185,7 +191,8 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           {result?.sample && (
             <p className="border-t bg-status-warning/50 px-6 py-2 text-sm text-status-warning-foreground">Sample fares for trying the app. Add a SerpApi key for real Google Flights results.</p>
           )}
-          {error && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
+          {error === "failed" && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
+          {error === "limit" && <p className="border-t px-6 py-4 text-sm text-destructive">You&apos;ve reached today&apos;s limit of new flight searches. Searches you&apos;ve already run still work; use the links below for anything else.</p>}
           <ul>
             {shown.map((o) => (
               <li key={o.id} className={cn("flex flex-wrap items-center gap-4 border-t px-6 py-3.5", !o.fits && "bg-muted/40")}>
