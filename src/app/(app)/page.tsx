@@ -131,12 +131,12 @@ export default async function OverviewPage() {
           {!issues.length && <p className="text-sm text-muted-foreground">No red-eyes, tight connections or costly gaps right now.</p>}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {issues.map((i) => (
-              <div key={i.title + i.kind} className={i.kind === "gap" ? "rounded-2xl bg-status-info/60 p-3.5" : "rounded-2xl bg-status-warning/60 p-3.5"}>
+              <div key={i.title + i.kind} className="rounded-2xl bg-muted p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <Link href={i.href} className="font-medium hover:underline">
                     {i.title}
                   </Link>
-                  <span className="shrink-0 text-xs font-medium text-status-warning-foreground">
+                  <span className="shrink-0 text-xs font-medium text-chart-1">
                     {i.kind === "red-eye" ? "Red-eye" : i.kind === "too-tight" ? "Too tight" : i.kind === "gap" ? "Stay out?" : "Location"}
                   </span>
                 </div>

@@ -18,10 +18,10 @@ function Overlays({ points, routes = [] }: MapProps) {
           path: [r.from, r.to],
           geodesic: r.mode === "fly",
           strokeColor: r.warn ? COLORS.warn : r.highlight ? COLORS.route : r.mode === "drive" ? COLORS.local : COLORS.routeMuted,
-          strokeOpacity: r.mode === "drive" ? 0 : 0.85,
-          strokeWeight: r.highlight ? 3.5 : 2,
-          // Drives are dotted.
-          icons: r.mode === "drive" ? [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, scale: 3 }, offset: "0", repeat: "12px" }] : undefined,
+          // Drives and legs that need a look are dashed (color alone stays within the slate/blue theme).
+          strokeOpacity: r.mode === "drive" || r.warn ? 0 : 0.85,
+          strokeWeight: r.highlight || r.warn ? 3.5 : 2,
+          icons: r.mode === "drive" || r.warn ? [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, scale: r.warn ? 3.5 : 2.5 }, offset: "0", repeat: "12px" }] : undefined,
         }),
     );
     if (points.length > 1) {

@@ -104,7 +104,7 @@ export default async function CardsPage() {
                 </CardDescription>
                 <CardAction className="text-right">
                   <p className="text-xs text-muted-foreground">Net this season</p>
-                  <p className={cn("text-2xl font-light", sc.net >= 0 ? "text-status-success-foreground" : "text-destructive")}>
+                  <p className={cn("text-2xl font-light", sc.net >= 0 ? "text-chart-1" : "text-muted-foreground")}>
                     {sc.net >= 0 ? "+" : "−"}
                     {money(Math.abs(sc.net))}
                   </p>

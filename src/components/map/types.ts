@@ -13,7 +13,7 @@ export type MapRoute = { from: LatLng; to: LatLng; mode: "fly" | "drive"; highli
 export type MapProps = { points: MapPoint[]; routes?: MapRoute[]; height?: number };
 
 // Colors match the theme's chart tokens (globals.css); maps can't read CSS variables.
-export const COLORS = { route: "#2885EF", routeMuted: "#8C95A2", warn: "#EA580C", home: "#1C2433", local: "#10B981", program: "#64748B" };
+export const COLORS = { route: "#2885EF", routeMuted: "#8C95A2", warn: "#1C2433", home: "#1C2433", local: "#6B7A90", program: "#8C95A2" };
 
 export function bounds(points: LatLng[]) {
   if (!points.length) return { south: 25, west: -124, north: 49, east: -67 };
