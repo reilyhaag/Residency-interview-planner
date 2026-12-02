@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, Input, Select } from "@/components/kit";
 import { ActionForm, SubmitButton } from "@/components/form-bits";
 import { createInterview } from "@/lib/actions";
-import { getSeasonPlan, shortName, visiblePrograms } from "@/lib/data";
+import { getSeasonPlan, interviewDay, shortName, visiblePrograms } from "@/lib/data";
 import { EVENT_LABEL, fmtDay, fmtHours, fmtTime, STATUS_LABEL } from "@/lib/format";
 import { driveHoursFor } from "@/lib/itinerary";
 import { distanceKm, kmToMiles } from "@/lib/geo";
@@ -39,7 +39,7 @@ export default async function InterviewsPage() {
             <tbody>
               {s.rows.map((r) => {
                 const stop = stops.get(r.interview.id);
-                const first = r.events[0];
+                const first = interviewDay(r.events);
                 const lat = r.interview.lat ?? r.program.lat;
                 const virtual = r.events.length > 0 && r.events.every((e) => !e.inPerson);
                 return (
@@ -52,7 +52,7 @@ export default async function InterviewsPage() {
                       <span className="block text-xs text-muted-foreground">{[r.program.city, r.program.state].filter(Boolean).join(", ") || "Location not set"}</span>
                     </td>
                     <td className="px-2 py-3 text-muted-foreground">
-                      {r.events.map((e) => `${EVENT_LABEL[e.kind]}${e.startTime ? ` ${fmtTime(e.startTime)}` : ""}${e.inPerson ? "" : " (virtual)"}`).join(" · ")}
+                      {r.events.map((e) => `${e.kind === "interview" ? "Interview" : e.title || EVENT_LABEL[e.kind]}${e.kind !== "interview" && e.date !== first?.date ? ` ${fmtDay(e.date)}` : ""}${e.startTime ? ` ${fmtTime(e.startTime)}` : ""}${e.inPerson ? "" : " (virtual)"}`).join(" · ")}
                     </td>
                     <td className="px-2 py-3">
                       {virtual ? (
@@ -94,7 +94,7 @@ export default async function InterviewsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="font-medium">Add interviews</CardTitle>
-          <CardDescription>Paste from email, a spreadsheet or Thalamus. One line per interview, starting with the date.</CardDescription>
+          <CardDescription>Paste from a spreadsheet, an email or Thalamus: times, addresses and socials are picked up. You review everything before it saves.</CardDescription>
         </CardHeader>
         <CardContent>
           <ImportAgenda programs={programs.map((p) => ({ id: p.id, name: p.name, hospital: p.hospital, city: p.city, state: p.state }))} />

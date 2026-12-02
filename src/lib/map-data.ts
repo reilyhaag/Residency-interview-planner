@@ -1,7 +1,7 @@
 import { airportByCode } from "./geo";
 import type { MapPoint, MapRoute } from "@/components/map/types";
 import { windowTooShort } from "./itinerary";
-import { shortName, type SeasonPlan } from "./data";
+import { interviewDay, shortName, type SeasonPlan } from "./data";
 
 /** Map points and routes for a season (or one trip of it). */
 export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPoint[]; routes: MapRoute[] } {
@@ -20,7 +20,7 @@ export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPo
       id: r.interview.id,
       kind: locals.has(r.interview.id) ? "local" : "interview",
       label: shortName(r.program),
-      sub: r.events[0]?.date,
+      sub: interviewDay(r.events)?.date,
       href: `/interviews/${r.interview.id}`,
       lat,
       lng,

@@ -1,133 +1,189 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { matchProgram, parseAgenda, type MatchableProgram } from "@/lib/agenda";
-import { importAgenda } from "@/lib/actions";
-import { fmtDay } from "@/lib/format";
+import type { MatchableProgram } from "@/lib/agenda";
+import { importAgendaRows, previewAgenda, type PreviewRow } from "@/lib/actions";
+import { fmtDay, fmtTime } from "@/lib/format";
 
-/** Paste a list of dates and programs; see how each line matches before adding them. */
+const GOOGLE = "__google__";
+
+/** Paste any schedule (a spreadsheet, an email); review what was read; add the interviews. */
 export function ImportAgenda({ programs }: { programs: MatchableProgram[] }) {
   const [text, setText] = useState("");
   const [format, setFormat] = useState<"in_person" | "virtual">("in_person");
-  const [pending, start] = useTransition();
+  const [rows, setRows] = useState<(PreviewRow & { include: boolean })[] | null>(null);
+  const [readBy, setReadBy] = useState<"claude" | "rules" | null>(null);
+  const [reading, startReading] = useTransition();
+  const [saving, startSaving] = useTransition();
   const router = useRouter();
-  const byId = useMemo(() => new Map(programs.map((p) => [p.id, p])), [programs]);
-  const rows = useMemo(() => parseAgenda(text).map((r) => ({ ...r, match: r.name ? matchProgram(r.name, programs) : ({ kind: "none" } as const) })), [text, programs]);
-  const dated = rows.filter((r) => r.date);
+  const byId = new Map(programs.map((p) => [p.id, p]));
+  const chosen = rows?.filter((r) => r.include) ?? [];
+
+  const read = () =>
+    startReading(async () => {
+      try {
+        const r = await previewAgenda(text);
+        setRows(r.rows.map((x) => ({ ...x, include: true })));
+        setReadBy(r.readBy);
+        if (!r.rows.length) toast.info("No dated interviews found. Each interview needs a date.");
+      } catch {
+        toast.error("Couldn't read that. Please try again.");
+      }
+    });
+
+  const save = () =>
+    startSaving(async () => {
+      try {
+        const r = await importAgendaRows(
+          chosen.map(({ item, programId }) => ({ item, programId })),
+          format,
+        );
+        toast.success(`Added ${r.added} interview${r.added === 1 ? "" : "s"}`, {
+          description: r.needsLocation.length ? `Set a location for: ${r.needsLocation.join(", ")}` : undefined,
+        });
+        setText("");
+        setRows(null);
+        router.refresh();
+      } catch {
+        toast.error("That didn't save. Please try again.");
+      }
+    });
 
   return (
-    <div className="flex flex-wrap gap-5">
-      <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3">
         <label htmlFor="agenda" className="text-sm font-medium">
-          Paste your interview list
+          Paste your schedule
         </label>
         <textarea
           id="agenda"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={14}
-          placeholder={"Thu, Jan 7, 2027\tHospital for Special Surgery (HSS)\nMon, Jan 11, 2027\tUniversity of Michigan\n…"}
+          onChange={(e) => {
+            setText(e.target.value);
+            setRows(null);
+          }}
+          rows={rows ? 5 : 12}
+          placeholder={"Paste a spreadsheet, an email or a list. Dates, times, addresses, programs and socials are all picked up, e.g.\nThu, Jan 7, 2027\t6:30AM EST\t535 E 70th Street, New York, NY\tHospital for Special Surgery\tWednesday, January 6, 6:00PM"}
           className="rounded-2xl border bg-muted/40 p-3 font-mono text-[13px] leading-relaxed outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
         />
-        <fieldset className="flex flex-wrap items-center gap-4 text-sm">
-          <legend className="sr-only">Format</legend>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="fmt" checked={format === "in_person"} onChange={() => setFormat("in_person")} /> In person
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="fmt" checked={format === "virtual"} onChange={() => setFormat("virtual")} /> Virtual
-          </label>
-        </fieldset>
-        <p className="text-sm text-muted-foreground">
-          Each line becomes an interview with an interview-day event, 7:00 am – 4:00 pm. Add dinners and tours on the interview afterwards.
-        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <Button onClick={read} disabled={!text.trim() || reading}>
+            {reading ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+            {reading ? "Reading…" : "Read schedule"}
+          </Button>
+          <fieldset className="flex flex-wrap items-center gap-4 text-sm">
+            <legend className="sr-only">Interview format</legend>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="fmt" checked={format === "in_person"} onChange={() => setFormat("in_person")} /> Interviews in person
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="radio" name="fmt" checked={format === "virtual"} onChange={() => setFormat("virtual")} /> Virtual
+            </label>
+          </fieldset>
+        </div>
       </div>
 
-      <div className="min-w-0 flex-[999_1_28rem] rounded-2xl border">
-        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-          <span className="font-medium">{dated.length} found</span>
-          {dated.length > 0 && (
-            <>
-              <Badge variant="success">{dated.filter((r) => r.match.kind === "matched").length} matched</Badge>
-              <Badge variant="warning">{dated.filter((r) => r.match.kind !== "matched").length} to check</Badge>
-            </>
-          )}
-          <Button
-            className="ml-auto"
-            disabled={!dated.length || pending}
-            onClick={() =>
-              start(async () => {
-                const fd = new FormData();
-                fd.set("text", text);
-                fd.set("format", format);
-                try {
-                  const r = await importAgenda(fd);
-                  toast.success(`Added ${r.added} interview${r.added === 1 ? "" : "s"}`, {
-                    description: r.needsLocation.length ? `Set a location for: ${r.needsLocation.join(", ")}` : undefined,
-                  });
-                  setText("");
-                  router.refresh();
-                } catch {
-                  toast.error("That didn't save. Please try again.");
-                }
-              })
-            }
-          >
-            {pending && <Loader2 className="animate-spin" aria-hidden />}
-            Add {dated.length || ""} interviews
-          </Button>
-        </div>
-        <div className="max-h-[28rem] overflow-auto">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-muted text-left text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2 font-medium">Date</th>
-                <th className="px-2 py-2 font-medium">You wrote</th>
-                <th className="px-4 py-2 font-medium">Matched to</th>
-              </tr>
-            </thead>
-            <tbody>
-              {!rows.length && (
+      {rows && (
+        <div className="rounded-2xl border">
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+            <span className="font-medium">{rows.length} found</span>
+            {readBy && <Badge variant="quiet">{readBy === "claude" ? "Read by Claude" : "Read by the built-in parser"}</Badge>}
+            <span className="text-sm text-muted-foreground">Check each row, fix any program, then add.</span>
+            <Button className="ml-auto" onClick={save} disabled={!chosen.length || saving}>
+              {saving && <Loader2 className="animate-spin" aria-hidden />}
+              Add {chosen.length} interview{chosen.length === 1 ? "" : "s"}
+            </Button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[56rem] text-sm">
+              <thead className="bg-muted text-left text-muted-foreground">
                 <tr>
-                  <td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">
-                    Paste on the left to see matches here.
-                  </td>
+                  <th className="w-10 px-4 py-2 font-medium">
+                    <span className="sr-only">Include</span>
+                  </th>
+                  <th className="px-2 py-2 font-medium">Date</th>
+                  <th className="px-2 py-2 font-medium">Program</th>
+                  <th className="px-2 py-2 font-medium">Time</th>
+                  <th className="px-2 py-2 font-medium">Where</th>
+                  <th className="px-4 py-2 font-medium">Other events</th>
                 </tr>
-              )}
-              {rows.map((r) => (
-                <tr key={r.line} className="border-t align-top">
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    {r.date ? fmtDay(r.date) : <span className="text-destructive">No date</span>}
-                    {r.yearGuessed && <span className="block text-xs text-muted-foreground">year assumed</span>}
-                  </td>
-                  <td className="px-2 py-2.5 text-muted-foreground">{r.name}</td>
-                  <td className="px-4 py-2.5">
-                    {r.match.kind === "matched" && (
-                      <>
-                        {byId.get(r.match.programId)?.name}
-                        <span className="block text-xs text-muted-foreground">
-                          {byId.get(r.match.programId)?.city}, {byId.get(r.match.programId)?.state}
+              </thead>
+              <tbody>
+                {rows.map((r, i) => {
+                  const it = r.item;
+                  const set = (patch: Partial<PreviewRow & { include: boolean }>) => setRows(rows.map((x, k) => (k === i ? { ...x, ...patch } : x)));
+                  return (
+                    <tr key={i} className="border-t align-top">
+                      <td className="px-4 py-2.5">
+                        <input type="checkbox" checked={r.include} onChange={(e) => set({ include: e.target.checked })} aria-label={`Include ${it.programText}`} />
+                      </td>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {it.date ? fmtDay(it.date) : "—"}
+                        {it.yearGuessed && <span className="block text-xs text-muted-foreground">year assumed</span>}
+                      </td>
+                      <td className="px-2 py-2.5">
+                        <label className="sr-only" htmlFor={`prog-${i}`}>
+                          Program for {it.programText}
+                        </label>
+                        <select
+                          id={`prog-${i}`}
+                          value={r.programId ?? GOOGLE}
+                          onChange={(e) => set({ programId: e.target.value === GOOGLE ? null : e.target.value })}
+                          className="h-8 w-full max-w-64 rounded-lg border bg-card px-2"
+                        >
+                          <option value={GOOGLE}>Not on the list: find &ldquo;{it.programText.slice(0, 40)}&rdquo;</option>
+                          {[...new Set([r.programId, ...r.candidates].filter(Boolean) as string[])].map((id) => (
+                            <option key={`top-${id}`} value={id}>
+                              {byId.get(id)?.name}
+                            </option>
+                          ))}
+                          <option disabled>──────────</option>
+                          {programs.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} · {p.city}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          You wrote: {it.programText || "—"}
+                          {r.match === "choose" && " · could be more than one, check it"}
                         </span>
-                      </>
-                    )}
-                    {r.match.kind === "choose" && (
-                      <span className="text-status-warning-foreground">
-                        Could be {r.match.candidates.map((c) => byId.get(c)?.name).join(" or ")}. Using the first; change it after.
-                      </span>
-                    )}
-                    {r.match.kind === "none" && r.date && <span className="text-status-warning-foreground">Not on the list: will look it up on Google Maps</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      </td>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {it.startTime ? `${fmtTime(it.startTime)}${it.endTime ? ` – ${fmtTime(it.endTime)}` : ""}` : <span className="text-muted-foreground">TBD</span>}
+                        {it.timeZone && <span className="block text-xs text-muted-foreground">{it.timeZone}</span>}
+                      </td>
+                      <td className="max-w-64 px-2 py-2.5">{it.address ?? <span className="text-muted-foreground">Program&apos;s hospital</span>}</td>
+                      <td className="px-4 py-2.5">
+                        {it.events.map((e, k) => (
+                          <span key={k} className="block">
+                            {e.title} · {fmtDay(e.date)}
+                            {e.startTime ? ` ${fmtTime(e.startTime)}` : ""}
+                            {!e.inPerson && <span className="text-muted-foreground"> (virtual)</span>}
+                          </span>
+                        ))}
+                        {it.notes
+                          .filter((n) => !n.startsWith("Social:"))
+                          .map((n, k) => (
+                            <span key={`n${k}`} className="block text-xs text-muted-foreground">
+                              {n}
+                            </span>
+                          ))}
+                        {!it.events.length && !it.notes.length && <span className="text-muted-foreground">—</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -9,7 +9,9 @@ import { db } from "@/db";
 import { flightSelections, interviewEvents, interviews, invites, profiles, programs, users } from "@/db/schema";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { isAdmin } from "@/lib/signup";
-import { matchProgram, parseAgenda } from "@/lib/agenda";
+import { matchProgram } from "@/lib/agenda";
+import { parseAgendaTable, type AgendaItem } from "@/lib/agenda-table";
+import { extractAgendaWithClaude } from "@/lib/agenda-ai";
 import { airportByCode } from "@/lib/geo";
 import { geocode, searchHospitals } from "@/lib/google/maps";
 import { DEFAULT_PROFILE, getProfile, visiblePrograms } from "@/lib/data";
@@ -110,39 +112,6 @@ async function addProgram(userId: string, p: { name: string; hospital?: string |
 }
 
 export type ImportResult = { added: number; needsLocation: string[]; skipped: string[] };
-
-/**
- * Paste import: one interview per dated line. Names are matched to the program list; anything else is looked up
- * as a hospital on Google Places (when a key is set), else added by name for the applicant to place later.
- * When a name could be several programs, the first candidate is used and the interview page lets them change it.
- */
-export async function importAgenda(fd: FormData): Promise<ImportResult> {
-  const user = await requireUser();
-  const inPerson = str(fd, "format") !== "virtual";
-  const rows = parseAgenda(str(fd, "text"));
-  const all = await visiblePrograms(user.id);
-  const result: ImportResult = { added: 0, needsLocation: [], skipped: [] };
-  for (const row of rows) {
-    if (!row.date || !row.name) {
-      result.skipped.push(row.raw.trim());
-      continue;
-    }
-    const m = matchProgram(row.name, all);
-    let programId = m.kind === "matched" ? m.programId : m.kind === "choose" ? m.candidates[0] : null;
-    if (!programId) {
-      const hit = (await searchHospitals(row.name).catch(() => []))[0];
-      programId = hit
-        ? await addProgram(user.id, { name: row.name, hospital: hit.name, address: hit.address, city: hit.city, state: hit.state, lat: hit.lat, lng: hit.lng, website: hit.website, source: "places", key: hit.placeId })
-        : await addProgram(user.id, { name: row.name, city: "", state: "", lat: null, lng: null, source: "manual", key: `${user.id.slice(0, 8)}-${row.name}` });
-      if (!hit) result.needsLocation.push(row.name);
-      all.push({ id: programId, name: row.name, hospital: hit?.name ?? null, city: hit?.city ?? "", state: hit?.state ?? "" } as (typeof all)[number]);
-    }
-    await createInterviewRow(user.id, programId, { date: row.date, inPerson });
-    result.added++;
-  }
-  refresh();
-  return result;
-}
 
 export async function updateInterview(id: string, fd: FormData) {
   const user = await requireUser();
@@ -444,4 +413,74 @@ export async function agentSetHomeBase(input: { address?: string; airport?: stri
   fd.set("preferredAirlines", current.preferredAirlines.join(","));
   for (const c of current.ownedCards) fd.append("ownedCards", c);
   await saveHomeBase(fd);
+}
+
+// ---------- Flexible import: read a pasted schedule, preview it, then save what the person confirms ----------
+export type PreviewRow = { item: AgendaItem; programId: string | null; match: "matched" | "choose" | "none"; candidates: string[] };
+
+/** Reads a pasted schedule with Claude when available, else the rule-based table parser, and matches programs. */
+export async function previewAgenda(text: string): Promise<{ rows: PreviewRow[]; readBy: "claude" | "rules" }> {
+  const user = await requireUser();
+  const all = await visiblePrograms(user.id);
+  const isProgram = (s: string) => matchProgram(s, all).kind === "matched";
+  const fromClaude = text.trim() ? await extractAgendaWithClaude(text) : null;
+  const items = fromClaude ?? parseAgendaTable(text, isProgram);
+  const rows = items
+    .filter((it) => it.date && DATE.test(it.date))
+    .map((item) => {
+      const m = matchProgram(item.programText || item.address || "", all);
+      return {
+        item,
+        programId: m.kind === "matched" ? m.programId : m.kind === "choose" ? m.candidates[0] : null,
+        match: m.kind,
+        candidates: m.kind === "choose" ? m.candidates : m.kind === "matched" ? m.alternatives : [],
+      };
+    });
+  return { rows, readBy: fromClaude ? "claude" : "rules" };
+}
+
+/**
+ * Saves confirmed preview rows. A row without a program is looked up as a hospital on Google Places (by its name and
+ * address), else added by name for the person to place later. The interview day keeps blank times when they were TBD.
+ */
+export async function importAgendaRows(rows: { item: AgendaItem; programId: string | null }[], format: "in_person" | "virtual" = "in_person"): Promise<ImportResult> {
+  const user = await requireUser();
+  const result: ImportResult = { added: 0, needsLocation: [], skipped: [] };
+  const inPerson = format !== "virtual";
+  for (const { item, programId: chosen } of rows) {
+    if (!item.date || !DATE.test(item.date)) {
+      result.skipped.push(item.programText);
+      continue;
+    }
+    let programId = chosen;
+    if (programId) {
+      const [p] = await db.select({ id: programs.id }).from(programs).where(eq(programs.id, programId));
+      if (!p) programId = null;
+    }
+    const name = item.programText || item.address || "Interview";
+    if (!programId) {
+      const hit = (await searchHospitals([name, item.address].filter(Boolean).join(" ")).catch(() => []))[0];
+      programId = hit
+        ? await addProgram(user.id, { name, hospital: hit.name, address: hit.address, city: hit.city, state: hit.state, lat: hit.lat, lng: hit.lng, website: hit.website, source: "places", key: hit.placeId })
+        : await addProgram(user.id, { name, city: "", state: "", lat: null, lng: null, source: "manual", key: `${user.id.slice(0, 8)}-${name}` });
+      if (!hit && !item.address) result.needsLocation.push(name);
+    }
+    // Where to show up: geocoded from the address when it's a real place (Google), else the program's hospital.
+    const g = item.address ? await geocode(item.address).catch(() => null) : null;
+    const notes = [...item.notes, item.timeZone ? `Times are ${item.timeZone}` : ""].filter(Boolean).join("\n");
+    const [iv] = await db
+      .insert(interviews)
+      .values({ userId: user.id, programId, address: item.address, lat: g?.lat ?? null, lng: g?.lng ?? null, notes: notes || null })
+      .returning({ id: interviews.id });
+    const time = (t: string | null) => (t && TIME.test(t) ? t : null);
+    await db.insert(interviewEvents).values([
+      { interviewId: iv.id, kind: "interview" as const, date: item.date, startTime: time(item.startTime), endTime: time(item.endTime), inPerson },
+      ...item.events
+        .filter((e) => DATE.test(e.date))
+        .map((e) => ({ interviewId: iv.id, kind: e.kind, title: e.title, date: e.date, startTime: time(e.startTime), endTime: time(e.endTime), inPerson: e.inPerson })),
+    ]);
+    result.added++;
+  }
+  refresh();
+  return result;
 }

@@ -1,7 +1,7 @@
 import { requireUser, signOut } from "@/auth";
 import { Sidebar, type NextUp } from "@/components/Sidebar";
 import { Assistant } from "@/components/assistant/Assistant";
-import { getSeasonPlan, shortName } from "@/lib/data";
+import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
 import { windowTooShort } from "@/lib/itinerary";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     .slice(0, 4)
     .map((r) => {
       const legIn = season.legs.find((l) => l.to.kind === "stop" && l.to.interviewId === r.interview.id);
-      const d = r.events[0]?.date;
+      const d = interviewDay(r.events)?.date;
       return {
         href: `/interviews/${r.interview.id}`,
         label: `${shortName(r.program)}${d ? ` · ${new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}` : ""}`,

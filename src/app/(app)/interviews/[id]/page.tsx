@@ -60,7 +60,7 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                     </p>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium">{e.title || EVENT_LABEL[e.kind]}</p>
+                    <p className="font-medium">{e.kind === "interview" ? "Interview day" : e.title || EVENT_LABEL[e.kind]}</p>
                     {e.location && <p className="text-sm text-muted-foreground">{e.location}</p>}
                   </div>
                   <Badge variant={e.inPerson ? "info" : "quiet"}>{e.inPerson ? "In person" : "Virtual"}</Badge>

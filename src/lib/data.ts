@@ -35,6 +35,10 @@ export type InterviewRow = { interview: Interview; program: Program; events: Int
 
 const eventKey = (e: InterviewEvent) => e.date + (e.startTime ?? "");
 
+/** The interview day itself (not the dinner the night before), or the first event when there's no interview day. */
+export const interviewDay = (events: Pick<InterviewEvent, "kind" | "date" | "startTime" | "endTime" | "inPerson">[]) =>
+  events.find((e) => e.kind === "interview") ?? events[0];
+
 /** This person's interviews with their program and events, in date order (undated last). */
 export async function listInterviews(userId: string): Promise<InterviewRow[]> {
   const rows = await db
@@ -52,7 +56,11 @@ export async function listInterviews(userId: string): Promise<InterviewRow[]> {
   for (const e of events) byInterview.set(e.interviewId, [...(byInterview.get(e.interviewId) ?? []), e]);
   return rows
     .map((r) => ({ ...r, events: byInterview.get(r.interview.id) ?? [] }))
-    .sort((a, b) => (a.events[0] ? eventKey(a.events[0]) : "9999").localeCompare(b.events[0] ? eventKey(b.events[0]) : "9999"));
+    .sort((a, b) => {
+      const da = interviewDay(a.events) as InterviewEvent | undefined;
+      const db_ = interviewDay(b.events) as InterviewEvent | undefined;
+      return (da ? eventKey(da) : "9999").localeCompare(db_ ? eventKey(db_) : "9999");
+    });
 }
 
 export async function getInterview(userId: string, id: string): Promise<InterviewRow | null> {

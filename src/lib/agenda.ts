@@ -73,6 +73,8 @@ const ALIASES: Record<string, string> = {
   ucla: "ucla",
   usc: "usc",
   uchicago: "uchicago",
+  "university of chicago": "uchicago",
+  "the university of chicago": "uchicago",
   "u chicago": "uchicago",
   "new mexico": "unm",
   unm: "unm",
@@ -153,13 +155,33 @@ export function matchProgram(name: string, programs: MatchableProgram[]): Match 
       if (alias && ids.has(alias)) return { kind: "matched", programId: alias, score: 1, alternatives: [] };
     }
   }
+  // A known multi-word name inside longer text ("The University of Chicago Bernard A Mitchell Hospital, 5815 S…").
+  const phrases = Object.keys(ALIASES)
+    .filter((k) => k.includes(" ") && ids.has(ALIASES[k]))
+    .sort((a, b) => b.length - a.length);
+  for (const v of variants(name)) {
+    const hit = phrases.find((k) => ` ${v} `.includes(` ${k} `));
+    if (hit) return { kind: "matched", programId: ALIASES[hit], score: 0.9, alternatives: [] };
+  }
+  // The program's own name written out ("University of Pittsburgh" for "University of Pittsburgh (UPMC)").
+  const own = programs
+    .map((p) => ({ id: p.id, phrase: normalize(p.name.split(" / ")[0].replace(/\(.*?\)/g, "")) }))
+    .filter((x) => x.phrase.split(" ").length >= 2)
+    .sort((a, b) => b.phrase.length - a.phrase.length);
+  for (const v of variants(name)) {
+    const hit = own.find((x) => ` ${v} `.includes(` ${x.phrase} `));
+    if (hit) return { kind: "matched", programId: hit.id, score: 0.9, alternatives: [] };
+  }
   const want = new Set(variants(name).flatMap((v) => tokens(v)));
   if (!want.size) return { kind: "none" };
   const scored = programs
     .map((p) => {
       // A program's own city words don't identify it ("Kaiser San Diego" is not "Naval Medical Center San Diego").
       const place = new Set([...tokens(p.city), ...tokens(p.state)]);
-      const have = new Set([...tokens(p.name), ...tokens(p.hospital ?? ""), ...tokens(p.id.replace(/-/g, " "))].filter((t) => !place.has(t)));
+      const all = [...tokens(p.name), ...tokens(p.hospital ?? ""), ...tokens(p.id.replace(/-/g, " "))];
+      const distinctive = all.filter((t) => !place.has(t));
+      // ...unless the name is only a place ("University of Chicago", "University of Iowa").
+      const have = new Set(distinctive.length ? distinctive : all);
       const hit = [...want].filter((t) => have.has(t)).length;
       // Share of the typed words found, nudged by how specific the program's own name is.
       const score = hit / want.size - (hit ? 0.01 * Math.max(0, have.size - hit) : 0);
