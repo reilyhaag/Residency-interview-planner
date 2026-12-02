@@ -41,7 +41,81 @@ export const askChoiceSchema = z.object({
   options: z.array(z.object({ label: z.string(), detail: z.string().optional() })).min(2).max(6),
 });
 
+const event = z.object({
+  kind: z.enum(["interview", "social", "tour", "second_look", "other"]).describe("interview = the interview day; social = dinner or happy hour"),
+  title: z.string().optional(),
+  date: z.string().describe("YYYY-MM-DD, local to the program"),
+  startTime: z.string().optional().describe("HH:MM 24h local; interview days default 07:00"),
+  endTime: z.string().optional().describe("HH:MM 24h local; interview days default 16:00"),
+  inPerson: z.boolean().describe("false for virtual events"),
+  location: z.string().optional(),
+});
+const place = z.object({
+  name: z.string(),
+  address: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+  lat: z.number().optional(),
+  lng: z.number().optional(),
+  placeId: z.string().optional(),
+});
+
+export const proposeInterviewsSchema = z.object({
+  interviews: z
+    .array(
+      z.object({
+        label: z.string().describe("Program name shown on the card"),
+        programId: z.string().optional().describe("From search_programs, when the program is on the list"),
+        place: place.optional().describe("From search_hospitals, when it isn't on the list"),
+        status: z.enum(["invited", "scheduled", "waitlisted"]).optional(),
+        events: z.array(event).min(1),
+      }),
+    )
+    .min(1)
+    .max(30),
+});
+
+export const proposeEventsSchema = z.object({
+  interviewId: z.string(),
+  interviewLabel: z.string(),
+  events: z.array(event).min(1).max(10),
+});
+
+export const proposeInterviewUpdateSchema = z.object({
+  interviewId: z.string(),
+  interviewLabel: z.string(),
+  why: z.string().optional(),
+  status: z.enum(["invited", "scheduled", "waitlisted", "completed", "cancelled"]).optional(),
+  address: z.string().optional().describe("Where to show up, if not the program's main hospital. Empty string clears it."),
+  airport: z.string().optional().describe("IATA code to fly into. Empty string = automatic."),
+  notes: z.string().optional(),
+  continueFromPrevious: z.enum(["auto", "stay", "home"]).optional().describe("Stay on the road from the interview before, go home, or automatic"),
+});
+
+export const proposeTripPlanSchema = z.object({
+  title: z.string().describe('e.g. "Stay in New England Feb 8–11"'),
+  summary: z.string().describe("Two or three sentences: what changes and what it saves"),
+  gaps: z
+    .array(z.object({ interviewId: z.string(), label: z.string(), stay: z.boolean().nullable().describe("true = stay on the road before this interview, false = go home, null = automatic") }))
+    .optional(),
+  flights: z.array(z.object({ legKey: z.string(), offer })).optional().describe("Offers exactly as search_flights returned them"),
+});
+
+export const proposeHomeBaseSchema = z.object({
+  address: z.string().optional(),
+  airport: z.string().optional().describe("IATA code"),
+  maxDriveHours: z.number().optional(),
+});
+
 export const FRONTEND_TOOLS = {
+  propose_interviews:
+    "Show a card to add one or more interviews (each with its events). Use programId from search_programs, or place from search_hospitals for anything not on the list. They tap Add or Not now; nothing is saved otherwise.",
+  propose_events: "Show a card to add events (dinner, tour, second look, extra day) to an existing interview. They tap Add or Not now.",
+  propose_interview_update:
+    "Show a card to change an existing interview: status, where to show up, airport, notes, or stay-on-the-road vs go-home from the interview before. Send only the fields that change. They tap Save or Not now.",
+  propose_trip_plan:
+    "Suggest a trip plan as one card: stay-or-go-home choices for gaps and/or a flight for each leg. Search flights first and pass offers exactly as returned. They tap Apply or Not now.",
+  propose_home_base: "Show a card to set their home base address, home airport or drive limit. They tap Save or Not now.",
   propose_flight:
     "Show a card proposing one flight for a leg. They tap Pick or Not now. Nothing is saved unless they tap Pick. The result says what they did.",
   ask_choice: "Ask one question with 2–6 buttons (concrete answers). The result is the button tapped, or what they typed instead.",

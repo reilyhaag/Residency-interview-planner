@@ -1,0 +1,234 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Check, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import type { z } from "zod";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview } from "@/lib/actions";
+import type { proposeEventsSchema, proposeHomeBaseSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
+import { EVENT_LABEL, fmtDay, fmtTime, money } from "@/lib/format";
+import { usePendingAnswer } from "./pending-answer";
+
+type Status = "inProgress" | "executing" | "complete";
+type CardProps<T> = { args: Partial<T>; status: Status; respond?: (r: unknown) => Promise<void>; result?: string };
+
+/** Shared frame: title, body, Apply / Not now. Typing in the chat while it waits answers it instead. */
+function Proposal({
+  title,
+  children,
+  status,
+  respond,
+  result,
+  apply,
+  applyLabel = "Apply",
+  ready = true,
+}: {
+  title: string;
+  children: React.ReactNode;
+  status: Status;
+  respond?: (r: unknown) => Promise<void>;
+  result?: string;
+  apply: () => Promise<unknown>;
+  applyLabel?: string;
+  ready?: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const router = useRouter();
+  usePendingAnswer(status === "executing" && !!respond, (text) => void respond?.({ answer: "replied instead", text }));
+  let outcome: string | undefined;
+  try {
+    outcome = result ? (JSON.parse(result) as { answer?: string }).answer : undefined;
+  } catch {}
+  return (
+    <Card size="sm" className={cn(status === "executing" && "ring-2 ring-chart-1/50")}>
+      <CardHeader>
+        <CardTitle className="font-medium">{title}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">{children}</CardContent>
+      <CardFooter className="gap-2">
+        {status === "complete" ? (
+          <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+            {outcome === "applied" && <Check className="size-4" aria-hidden />}
+            {outcome === "applied" ? "Done" : outcome === "error" ? "Didn't save" : "Not applied"}
+          </span>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              disabled={status !== "executing" || saving || !ready}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  const out = await apply();
+                  router.refresh();
+                  await respond?.({ answer: "applied", ...(out ? { result: out } : {}) });
+                } catch (e) {
+                  toast.error("That didn't save.");
+                  await respond?.({ answer: "error", error: e instanceof Error ? e.message : "save failed" });
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {saving && <Loader2 className="animate-spin" aria-hidden />}
+              {applyLabel}
+            </Button>
+            <Button size="sm" variant="outline" disabled={status !== "executing" || saving} onClick={() => respond?.({ answer: "not now" })}>
+              Not now
+            </Button>
+          </>
+        )}
+      </CardFooter>
+    </Card>
+  );
+}
+
+type Ev = { kind?: keyof typeof EVENT_LABEL; title?: string; date?: string; startTime?: string; endTime?: string; inPerson?: boolean; location?: string };
+function EventLine({ e }: { e: Ev }) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-2">
+      <span>{e.date ? fmtDay(e.date) : "…"}</span>
+      <span className="text-muted-foreground">
+        {e.title || (e.kind ? EVENT_LABEL[e.kind] : "")}
+        {e.startTime ? ` · ${fmtTime(e.startTime)}${e.endTime ? `–${fmtTime(e.endTime)}` : ""}` : ""}
+        {e.location ? ` · ${e.location}` : ""}
+      </span>
+      {e.inPerson === false && <Badge variant="quiet">Virtual</Badge>}
+    </li>
+  );
+}
+
+export function InterviewsCard(p: CardProps<z.infer<typeof proposeInterviewsSchema>>) {
+  const items = p.args.interviews ?? [];
+  return (
+    <Proposal
+      {...p}
+      title={`Add ${items.length || ""} interview${items.length === 1 ? "" : "s"}`}
+      applyLabel="Add"
+      ready={items.every((i) => i.events?.length)}
+      apply={() =>
+        agentAddInterviews(
+          items.map((i) => ({
+            programId: i.programId,
+            place: i.place ? { ...i.place, city: i.place.city ?? "", state: i.place.state ?? "" } : undefined,
+            status: i.status,
+            events: (i.events ?? []).map((e) => ({ ...e, inPerson: e.inPerson ?? true })),
+          })),
+        )
+      }
+    >
+      <ul className="space-y-2">
+        {items.map((i, n) => (
+          <li key={n}>
+            <p className="font-medium">
+              {i.label}
+              {i.place && !i.programId && <span className="font-normal text-muted-foreground"> · {i.place.city || i.place.address || "location to set"}</span>}
+            </p>
+            <ul className="mt-0.5 space-y-0.5">{(i.events ?? []).map((e, k) => <EventLine key={k} e={e} />)}</ul>
+          </li>
+        ))}
+      </ul>
+    </Proposal>
+  );
+}
+
+export function EventsCard(p: CardProps<z.infer<typeof proposeEventsSchema>>) {
+  const events = p.args.events ?? [];
+  return (
+    <Proposal
+      {...p}
+      title={`Add to ${p.args.interviewLabel ?? "interview"}`}
+      applyLabel="Add"
+      ready={!!p.args.interviewId && events.length > 0}
+      apply={() => agentAddEvents(p.args.interviewId!, events.map((e) => ({ ...e, inPerson: e.inPerson ?? true })))}
+    >
+      <ul className="space-y-0.5">{events.map((e, k) => <EventLine key={k} e={e} />)}</ul>
+    </Proposal>
+  );
+}
+
+export function InterviewUpdateCard(p: CardProps<z.infer<typeof proposeInterviewUpdateSchema>>) {
+  const a = p.args;
+  const rows = [
+    a.status && ["Status", a.status],
+    a.address !== undefined && ["Where", a.address || "Program's hospital"],
+    a.airport !== undefined && ["Fly into", a.airport || "Automatic"],
+    a.continueFromPrevious && ["From the interview before", { auto: "Automatic", stay: "Stay on the road", home: "Go home" }[a.continueFromPrevious]],
+    a.notes !== undefined && ["Notes", a.notes || "(cleared)"],
+  ].filter(Boolean) as [string, string][];
+  return (
+    <Proposal
+      {...p}
+      title={`Update ${a.interviewLabel ?? "interview"}`}
+      applyLabel="Save"
+      ready={!!a.interviewId}
+      apply={() => agentUpdateInterview(a.interviewId!, { status: a.status, address: a.address, airport: a.airport, notes: a.notes, continueFromPrevious: a.continueFromPrevious })}
+    >
+      {a.why && <p>{a.why}</p>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </Proposal>
+  );
+}
+
+export function TripPlanCard(p: CardProps<z.infer<typeof proposeTripPlanSchema>>) {
+  const a = p.args;
+  const flights = a.flights ?? [];
+  const total = flights.reduce((n, f) => n + (f.offer?.price ?? 0), 0);
+  return (
+    <Proposal {...p} title={a.title ?? "Trip plan"} apply={() => agentApplyTripPlan({ gaps: a.gaps?.map((g) => ({ interviewId: g.interviewId, stay: g.stay })), flights })}>
+      {a.summary && <p>{a.summary}</p>}
+      {!!a.gaps?.length && (
+        <ul className="space-y-0.5">
+          {a.gaps.map((g) => (
+            <li key={g.interviewId}>
+              <span className="text-muted-foreground">Before {g.label}:</span> {g.stay === true ? "stay on the road" : g.stay === false ? "go home" : "automatic"}
+            </li>
+          ))}
+        </ul>
+      )}
+      {flights.length > 0 && (
+        <ul className="space-y-1">
+          {flights.map((f) =>
+            f.offer?.segments?.length ? (
+              <li key={f.legKey} className="flex flex-wrap justify-between gap-2">
+                <span>
+                  {f.offer.from} → {f.offer.to} · {fmtDay(f.offer.departLocal)} {fmtTime(f.offer.departLocal)}–{fmtTime(f.offer.arriveLocal)}
+                  <span className="text-muted-foreground"> · {f.offer.airlineName} {f.offer.segments.map((s) => s.flightNumber).join("+")}</span>
+                </span>
+                <span>{money(f.offer.price)}</span>
+              </li>
+            ) : null,
+          )}
+          <li className="flex justify-between border-t pt-1 font-medium">
+            <span>Flights</span>
+            <span>{money(total)}</span>
+          </li>
+        </ul>
+      )}
+      {flights.some((f) => f.offer?.provider === "sample") && <p className="text-xs text-status-warning-foreground">Includes sample fares</p>}
+    </Proposal>
+  );
+}
+
+export function HomeBaseCard(p: CardProps<z.infer<typeof proposeHomeBaseSchema>>) {
+  const a = p.args;
+  return (
+    <Proposal {...p} title="Set home base" applyLabel="Save" apply={() => agentSetHomeBase(a)}>
+      {a.address && <p>{a.address}</p>}
+      {a.airport && <p>Home airport {a.airport}</p>}
+      {a.maxDriveHours != null && <p>Drive anything under {a.maxDriveHours} hours</p>}
+    </Proposal>
+  );
+}

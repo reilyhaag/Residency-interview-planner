@@ -103,16 +103,33 @@ export default async function OverviewPage() {
         </Card>
       )}
 
-      <div className="flex flex-wrap items-start gap-5">
-        <Card className="min-w-0 flex-[1_1_22rem]">
-          <CardHeader>
-            <CardTitle className="font-medium">Needs a look</CardTitle>
-            <CardAction>
-              <Badge variant={issues.length ? "warning" : "success"}>{issues.length || "All clear"}</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {!issues.length && <p className="text-sm text-muted-foreground">No red-eyes, tight connections or costly gaps right now.</p>}
+      <Card className="gap-3 overflow-hidden pb-0">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2.5 font-medium">
+            <span className="flex size-7 items-center justify-center rounded-lg bg-muted">
+              <MapIcon className="size-4 text-muted-foreground" aria-hidden />
+            </span>
+            Season map
+          </CardTitle>
+          <CardAction>
+            <Link href="/trips" aria-label="Open trips" className={buttonVariants({ variant: "outline", size: "icon-sm", className: "rounded-full" })}>
+              <ArrowUpRight aria-hidden />
+            </Link>
+          </CardAction>
+        </CardHeader>
+        <SeasonMap points={map.points} routes={map.routes} height={420} />
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-medium">Needs a look</CardTitle>
+          <CardAction>
+            <Badge variant={issues.length ? "warning" : "success"}>{issues.length || "All clear"}</Badge>
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          {!issues.length && <p className="text-sm text-muted-foreground">No red-eyes, tight connections or costly gaps right now.</p>}
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {issues.map((i) => (
               <div key={i.title + i.kind} className={i.kind === "gap" ? "rounded-2xl bg-status-info/60 p-3.5" : "rounded-2xl bg-status-warning/60 p-3.5"}>
                 <div className="flex items-start justify-between gap-2">
@@ -127,26 +144,9 @@ export default async function OverviewPage() {
                 {i.kind === "gap" && i.interviewId && <GapButton interviewId={i.interviewId} value={true} label="Stay on the road" className="mt-2" />}
               </div>
             ))}
-          </CardContent>
-        </Card>
-
-        <Card className="min-w-0 flex-[999_1_32rem] gap-3 pb-0">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2.5 font-medium">
-              <span className="flex size-7 items-center justify-center rounded-lg bg-muted">
-                <MapIcon className="size-4 text-muted-foreground" aria-hidden />
-              </span>
-              Season map
-            </CardTitle>
-            <CardAction>
-              <Link href="/trips" aria-label="Open trips" className={buttonVariants({ variant: "outline", size: "icon-sm", className: "rounded-full" })}>
-                <ArrowUpRight aria-hidden />
-              </Link>
-            </CardAction>
-          </CardHeader>
-          <SeasonMap points={map.points} routes={map.routes} height={360} />
-        </Card>
-      </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="gap-0 overflow-hidden py-0">
         <CardHeader className="py-4">

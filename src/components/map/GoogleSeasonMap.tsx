@@ -7,6 +7,8 @@ import { bounds, COLORS, type MapProps } from "./types";
 
 function Overlays({ points, routes = [] }: MapProps) {
   const map = useMap();
+  // Redraw when the data changes, not on every re-render (which re-fit the view and undid panning).
+  const key = JSON.stringify([points.map((p) => [p.lat, p.lng]), routes]);
   useEffect(() => {
     if (!map || typeof google === "undefined") return;
     const lines = routes.map(
@@ -30,7 +32,8 @@ function Overlays({ points, routes = [] }: MapProps) {
       map.setZoom(11);
     }
     return () => lines.forEach((l) => l.setMap(null));
-  }, [map, points, routes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, key]);
   return null;
 }
 

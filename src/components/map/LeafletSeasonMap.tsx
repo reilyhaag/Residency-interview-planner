@@ -19,14 +19,28 @@ function arc(a: LatLng, b: LatLng, n = 24): [number, number][] {
   });
 }
 
+/** Fits the view to the points once per change of points, not on every re-render (which undid panning). */
 function Fit({ points }: { points: LatLng[] }) {
   const map = useMap();
+  const key = points.map((p) => `${p.lat.toFixed(3)},${p.lng.toFixed(3)}`).join("|");
   useEffect(() => {
-    if (points.length > 1) {
-      const b = bounds(points);
-      map.fitBounds([[b.south, b.west], [b.north, b.east]], { padding: [32, 32] });
-    } else if (points.length === 1) map.setView(points[0], 11);
-  }, [map, points]);
+    const pts = key ? key.split("|").map((s) => ({ lat: Number(s.split(",")[0]), lng: Number(s.split(",")[1]) })) : [];
+    const fit = () => {
+      if (pts.length > 1) {
+        const b = bounds(pts);
+        map.fitBounds([[b.south, b.west], [b.north, b.east]], { padding: [32, 32], maxZoom: 9 });
+      } else if (pts.length === 1) map.setView(pts[0], 11);
+    };
+    fit();
+    // Leaflet measures its box once. When the box changes (the helper panel opens, a phone rotates), re-measure
+    // and re-fit; otherwise the map stays cropped and shifted.
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize();
+      fit();
+    });
+    ro.observe(map.getContainer());
+    return () => ro.disconnect();
+  }, [map, key]);
   return null;
 }
 

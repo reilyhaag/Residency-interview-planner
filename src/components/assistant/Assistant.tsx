@@ -8,7 +8,20 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { askChoiceSchema, FRONTEND_TOOLS, OPEN_PAGE_DESCRIPTION, OPEN_PAGE_TOOL, openPageSchema, proposeFlightSchema } from "@/lib/agent/frontend-tools";
+import {
+  askChoiceSchema,
+  FRONTEND_TOOLS,
+  OPEN_PAGE_DESCRIPTION,
+  OPEN_PAGE_TOOL,
+  openPageSchema,
+  proposeEventsSchema,
+  proposeFlightSchema,
+  proposeHomeBaseSchema,
+  proposeInterviewsSchema,
+  proposeInterviewUpdateSchema,
+  proposeTripPlanSchema,
+} from "@/lib/agent/frontend-tools";
+import { EventsCard, HomeBaseCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
 import { HELPER_ERROR_ACTION, HELPER_ERROR_TEXT, helperErrorCode, type HelperErrorCode } from "@/lib/agent/errors";
 import { IDLE_RESET_MS } from "@/lib/agent/transcript";
 import { pickFlight } from "@/lib/actions";
@@ -36,6 +49,7 @@ const STEP_LABEL: Record<string, string> = {
   get_interview: "Opened an interview",
   search_programs: "Searched programs",
   search_flights: "Searched flights",
+  search_hospitals: "Looked up a hospital",
   ground_options: "Checked airport transfers",
   recommend_cards: "Compared cards",
   web_search: "Searched the web",
@@ -43,7 +57,12 @@ const STEP_LABEL: Record<string, string> = {
   open_page: "Opened a page",
 };
 
-const SUGGESTIONS = ["What needs my attention?", "Find the best flight for my next trip", "Which credit card should I get?", "Any red-eyes I can avoid?"];
+const SUGGESTIONS = [
+  "What needs my attention?",
+  "Plan my next trip: flights and whether to stay out",
+  "I got an interview invite to add",
+  "Which credit card should I get?",
+];
 
 export function Assistant({ children }: { children: React.ReactNode }) {
   return (
@@ -145,6 +164,11 @@ function ChoiceCard({ args, status, respond, result }: { args: Partial<{ questio
 function useTools(close: () => void) {
   const router = useRouter();
   useHumanInTheLoop({ name: "propose_flight", description: FRONTEND_TOOLS.propose_flight, parameters: proposeFlightSchema, render: (p) => <FlightCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_interviews", description: FRONTEND_TOOLS.propose_interviews, parameters: proposeInterviewsSchema, render: (p) => <InterviewsCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_events", description: FRONTEND_TOOLS.propose_events, parameters: proposeEventsSchema, render: (p) => <EventsCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_interview_update", description: FRONTEND_TOOLS.propose_interview_update, parameters: proposeInterviewUpdateSchema, render: (p) => <InterviewUpdateCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_trip_plan", description: FRONTEND_TOOLS.propose_trip_plan, parameters: proposeTripPlanSchema, render: (p) => <TripPlanCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_home_base", description: FRONTEND_TOOLS.propose_home_base, parameters: proposeHomeBaseSchema, render: (p) => <HomeBaseCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "ask_choice", description: FRONTEND_TOOLS.ask_choice, parameters: askChoiceSchema, render: (p) => <ChoiceCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useFrontendTool(
     {
@@ -292,7 +316,7 @@ function AssistantInner({ children }: { children: React.ReactNode }) {
           <div ref={scroller} aria-live="polite" className="flex-1 space-y-4 overflow-y-auto p-4">
             {!messages.length && (
               <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">Ask about flights, timing, airport transfers or cards. I can see your interviews and trips, and I&apos;ll put flights in front of you to pick.</p>
+                <p className="text-sm text-muted-foreground">Ask me to add interviews, plan a trip, find flights or pick a card. I can see your whole season; anything I change shows up as a card for you to apply.</p>
                 <div className="flex flex-wrap gap-2">
                   {SUGGESTIONS.map((s) => (
                     <Button key={s} variant="outline" size="sm" className="h-auto rounded-full py-1.5 whitespace-normal" onClick={() => send(s)}>

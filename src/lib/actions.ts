@@ -334,3 +334,114 @@ export async function withdrawInvite(email: string) {
   await db.delete(invites).where(eq(invites.email, emailSchema.parse(email)));
   revalidatePath("/settings");
 }
+
+// ---------- Changes the Claude helper proposes (applied only when the person taps Apply on its card) ----------
+const placeSchema = z.object({
+  name: z.string().min(1),
+  address: z.string().optional(),
+  city: z.string().default(""),
+  state: z.string().default(""),
+  lat: z.number().nullable().optional(),
+  lng: z.number().nullable().optional(),
+  placeId: z.string().optional(),
+  website: z.string().optional(),
+});
+const eventInput = z.object({
+  kind: kindSchema.default("interview"),
+  title: z.string().optional(),
+  date: z.string().regex(DATE),
+  startTime: z.string().regex(TIME).optional(),
+  endTime: z.string().regex(TIME).optional(),
+  inPerson: z.boolean().default(true),
+  location: z.string().optional(),
+});
+export type AgentEvent = z.input<typeof eventInput>;
+
+/** Adds interviews: each with a program from the list (programId) or a hospital found on Google (place). */
+export async function agentAddInterviews(items: { programId?: string; place?: z.input<typeof placeSchema>; status?: string; events: AgentEvent[] }[]) {
+  const user = await requireUser();
+  const ids: string[] = [];
+  for (const raw of items) {
+    const events = z.array(eventInput).min(1).parse(raw.events);
+    let programId = raw.programId;
+    if (programId) {
+      const [p] = await db.select({ id: programs.id }).from(programs).where(eq(programs.id, programId));
+      if (!p) throw new Error(`Unknown program ${programId}`);
+    } else if (raw.place) {
+      const pl = placeSchema.parse(raw.place);
+      programId = await addProgram(user.id, { ...pl, hospital: pl.name, lat: pl.lat ?? null, lng: pl.lng ?? null, source: pl.placeId ? "places" : "manual", key: pl.placeId ?? `${user.id.slice(0, 8)}-${pl.name}` });
+    } else throw new Error("Each interview needs a program or a place");
+    const [iv] = await db
+      .insert(interviews)
+      .values({ userId: user.id, programId, status: statusSchema.catch("scheduled").parse(raw.status ?? "scheduled") })
+      .returning({ id: interviews.id });
+    await db.insert(interviewEvents).values(events.map((e) => ({ ...e, interviewId: iv.id, startTime: e.startTime ?? null, endTime: e.endTime ?? null })));
+    ids.push(iv.id);
+  }
+  refresh();
+  return ids;
+}
+
+export async function agentAddEvents(interviewId: string, events: AgentEvent[]) {
+  const user = await requireUser();
+  await ownInterview(user.id, interviewId);
+  const rows = z.array(eventInput).min(1).parse(events);
+  await db.insert(interviewEvents).values(rows.map((e) => ({ ...e, interviewId, startTime: e.startTime ?? null, endTime: e.endTime ?? null })));
+  refresh();
+}
+
+/** Changes the given fields only. An empty string clears address, airport or notes. */
+export async function agentUpdateInterview(
+  id: string,
+  patch: { status?: string; address?: string; airport?: string; notes?: string; continueFromPrevious?: "auto" | "stay" | "home" },
+) {
+  const user = await requireUser();
+  await ownInterview(user.id, id);
+  const set: Partial<typeof interviews.$inferInsert> = { updatedAt: new Date() };
+  if (patch.status) set.status = statusSchema.parse(patch.status);
+  if (patch.notes !== undefined) set.notes = patch.notes || null;
+  if (patch.airport !== undefined) set.airport = airportByCode(patch.airport)?.iata ?? null;
+  if (patch.continueFromPrevious) set.continueFromPrevious = patch.continueFromPrevious === "auto" ? null : patch.continueFromPrevious === "stay";
+  if (patch.address !== undefined) {
+    const g = patch.address ? await geocode(patch.address).catch(() => null) : null;
+    set.address = patch.address || null;
+    set.lat = g?.lat ?? null;
+    set.lng = g?.lng ?? null;
+  }
+  await db.update(interviews).set(set).where(eq(interviews.id, id));
+  refresh();
+}
+
+/** A trip suggestion: stay-or-go-home choices for gaps, then flight picks for legs. */
+export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; stay: boolean | null }[]; flights?: { legKey: string; offer: unknown }[] }) {
+  const user = await requireUser();
+  for (const g of plan.gaps ?? []) {
+    await ownInterview(user.id, g.interviewId);
+    await db.update(interviews).set({ continueFromPrevious: g.stay, updatedAt: new Date() }).where(eq(interviews.id, g.interviewId));
+  }
+  for (const f of plan.flights ?? []) {
+    const offer = offerSchema.parse(f.offer) as FlightOffer;
+    await db
+      .insert(flightSelections)
+      .values({ userId: user.id, legKey: f.legKey, offer, status: "tentative" })
+      .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "tentative", updatedAt: new Date() } });
+  }
+  refresh();
+}
+
+export async function agentSetHomeBase(input: { address?: string; airport?: string; maxDriveHours?: number }) {
+  const user = await requireUser();
+  const current = await getProfile(user.id);
+  const fd = new FormData();
+  fd.set("homeAddress", input.address ?? current.homeAddress ?? "");
+  fd.set("homeAirport", input.airport ?? current.homeAirport ?? "");
+  fd.set("maxDriveHours", String(input.maxDriveHours ?? current.maxDriveHours));
+  fd.set("maxStops", String(current.maxStops));
+  fd.set("cabin", current.cabin);
+  fd.set("checkedBags", String(current.checkedBags));
+  fd.set("maxAnnualFee", String(current.maxAnnualFee));
+  fd.set("loungeVisitValue", String(current.loungeVisitValue));
+  fd.set("preferredAirlines", current.preferredAirlines.join(","));
+  for (const c of current.ownedCards) fd.append("ownedCards", c);
+  await saveHomeBase(fd);
+}

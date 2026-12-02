@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
 import { searchFlights } from "@/lib/flights";
-import { groundOptions } from "@/lib/google/maps";
+import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
 import { airportByCode } from "@/lib/geo";
 import { findIssues } from "@/lib/issues";
 import { rankOffers, windowTooShort } from "@/lib/itinerary";
@@ -83,6 +83,17 @@ export const serverTools = [
     description: "Search orthopaedic surgery programs by name, hospital, city or state. Returns ids to use when adding interviews.",
     schema: z.object({ query: z.string() }),
     run: async ({ query }, user) => (await searchPrograms(user.userId, query, 10)).map((p) => ({ id: p.id, name: p.name, hospital: p.hospital, city: p.city, state: p.state })),
+  }),
+  tool({
+    name: "search_hospitals",
+    description:
+      "Find a hospital or clinic on Google Maps (e.g. 'Hoag Orthopedic Institute Irvine', 'Kaiser Permanente Anaheim'). Use it for interviews not in search_programs; pass the result as place in propose_interviews.",
+    schema: z.object({ query: z.string() }),
+    run: async ({ query }) => {
+      if (!hasGoogleMaps()) return "Google Maps isn't set up, so hospitals can't be looked up. Add it by name only (place with just a name), and they can set the address later.";
+      const hits = await searchHospitals(query);
+      return hits.length ? hits : "No matches.";
+    },
   }),
   tool({
     name: "search_flights",
