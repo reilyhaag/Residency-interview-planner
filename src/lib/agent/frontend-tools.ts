@@ -4,7 +4,7 @@ import { z } from "zod";
 
 const offer = z.object({
   id: z.string(),
-  provider: z.enum(["duffel", "sample"]),
+  provider: z.enum(["google", "duffel", "sample"]),
   price: z.number(),
   currency: z.string(),
   airline: z.string(),

@@ -14,9 +14,9 @@ export type FlightSegment = {
 };
 
 export type FlightOffer = {
-  /** Provider's offer id (Duffel) or a stable made-up id (sample data). Offers expire; re-search before booking. */
+  /** Provider's id for this result. Fares change; check the airline's site before booking. */
   id: string;
-  provider: "duffel" | "sample";
+  provider: "google" | "duffel" | "sample";
   price: number;
   currency: string;
   /** The airline selling the ticket (what earns co-brand card points). */
@@ -47,7 +47,7 @@ export type FlightSearch = {
 export type FlightSearchResult = {
   offers: FlightOffer[];
   provider: FlightOffer["provider"];
-  /** True when these aren't real fares (no DUFFEL_ACCESS_TOKEN set). */
+  /** True when these aren't real fares (no SERPAPI_API_KEY or DUFFEL_ACCESS_TOKEN set). */
   sample: boolean;
   links: { label: string; url: string }[];
 };

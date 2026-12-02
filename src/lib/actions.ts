@@ -2,11 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/db";
-import { flightSelections, interviewEvents, interviews, profiles, programs } from "@/db/schema";
+import { flightSelections, interviewEvents, interviews, invites, profiles, programs, users } from "@/db/schema";
+import { bigButtonEmail, sendEmail } from "@/lib/email";
+import { isAdmin } from "@/lib/signup";
 import { matchProgram, parseAgenda } from "@/lib/agenda";
 import { airportByCode } from "@/lib/geo";
 import { geocode, searchHospitals } from "@/lib/google/maps";
@@ -249,7 +251,7 @@ const segmentSchema = z.object({
 });
 const offerSchema = z.object({
   id: z.string(),
-  provider: z.enum(["duffel", "sample"]),
+  provider: z.enum(["google", "duffel", "sample"]),
   price: z.number().nonnegative(),
   currency: z.string(),
   airline: z.string(),
@@ -295,4 +297,40 @@ export async function clearAllInterviews() {
   if (mine.length) await db.delete(interviews).where(inArray(interviews.id, mine.map((m) => m.id)));
   await db.delete(flightSelections).where(eq(flightSelections.userId, user.id));
   refresh();
+}
+
+// ---------- Invites ----------
+const emailSchema = z.string().trim().toLowerCase().email().max(254);
+
+async function requireAdmin() {
+  const user = await requireUser();
+  if (!isAdmin(user.email)) throw new Error("Only an admin can manage invites");
+  return user;
+}
+
+/** Admin only: invite someone so they can get a sign-in link. Emails them a button to the sign-in page. */
+export async function inviteSomeone(fd: FormData) {
+  const user = await requireAdmin();
+  const email = emailSchema.parse(str(fd, "email"));
+  const [existing] = await db.select({ id: users.id }).from(users).where(eq(sql`lower(${users.email})`, email));
+  if (existing) return { status: "has-account" as const };
+  await db.insert(invites).values({ email, invitedBy: user.id }).onConflictDoNothing();
+  const base = process.env.AUTH_URL || "http://localhost:3000";
+  const url = `${base}/login?email=${encodeURIComponent(email)}`;
+  const from = user.name || user.email;
+  await sendEmail({
+    to: email,
+    subject: `${from} invited you to Interview Planner`,
+    html: bigButtonEmail("You're invited to Interview Planner", [`${from} invited you to plan your interview travel: trips, flights and drives from your interview list.`], url, "Sign in"),
+    text: `${from} invited you to Interview Planner. Sign in: ${url}`,
+  });
+  revalidatePath("/settings");
+  return { status: "invited" as const };
+}
+
+/** Admin only: withdraw an invite. People who already signed in keep their account. */
+export async function withdrawInvite(email: string) {
+  await requireAdmin();
+  await db.delete(invites).where(eq(invites.email, emailSchema.parse(email)));
+  revalidatePath("/settings");
 }

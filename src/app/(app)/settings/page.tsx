@@ -4,7 +4,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, Input, Select } from "@/components/kit";
 import { ActionForm, SubmitButton } from "@/components/form-bits";
 import { saveHomeBase } from "@/lib/actions";
-import { getSeasonPlan, shortName } from "@/lib/data";
+import { getSeasonPlan, listPeople, shortName } from "@/lib/data";
+import { isAdmin } from "@/lib/signup";
+import { InvitePeople } from "./InvitePeople";
 import { hasGoogleMaps } from "@/lib/google/maps";
 import { AIRPORTS } from "@/lib/geo";
 import { CARDS } from "@/lib/cards/catalog";
@@ -17,6 +19,8 @@ export default async function SettingsPage() {
   const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
   const large = AIRPORTS.filter((a) => a.large).sort((a, b) => a.iata.localeCompare(b.iata));
   const others = AIRPORTS.filter((a) => !a.large).sort((a, b) => a.iata.localeCompare(b.iata));
+  const admin = isAdmin(user.email);
+  const people = admin ? await listPeople() : [];
 
   return (
     <div className="space-y-5">
@@ -144,6 +148,18 @@ export default async function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {admin && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="font-medium">Invite people</CardTitle>
+            <CardDescription>Only people you invite can sign in. Each person sees only their own interviews.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <InvitePeople people={people} />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

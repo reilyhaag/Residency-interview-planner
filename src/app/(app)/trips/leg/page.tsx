@@ -183,7 +183,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
             </CardAction>
           </CardHeader>
           {result?.sample && (
-            <p className="border-t bg-status-warning/50 px-6 py-2 text-sm text-status-warning-foreground">Sample fares for trying the app. Add a Duffel key for real prices.</p>
+            <p className="border-t bg-status-warning/50 px-6 py-2 text-sm text-status-warning-foreground">Sample fares for trying the app. Add a SerpApi key for real Google Flights results.</p>
           )}
           {error && <p className="border-t px-6 py-4 text-sm text-destructive">The flight search didn&apos;t answer. Try again in a minute, or use the links below.</p>}
           <ul>

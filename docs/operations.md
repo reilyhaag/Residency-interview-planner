@@ -21,12 +21,16 @@ should be.
 | `AUTH_SECRET` | Sessions (required) | `openssl rand -base64 32` |
 | `AUTH_RESEND_KEY` | Sign-in emails (required) | resend.com → API keys |
 | `AUTH_EMAIL_FROM` | Sender address | A domain verified in Resend |
-| `ALLOWED_EMAILS` | Optional allowlist | Your email, or `@yourschool.edu` |
+| `ADMIN_EMAILS` | Who can sign in without an invite and send invites | The admin's email |
 | `ANTHROPIC_API_KEY` | Claude helper | console.anthropic.com |
-| `DUFFEL_ACCESS_TOKEN` | Real flight prices | app.duffel.com → Developers → Access tokens |
+| `SERPAPI_API_KEY` | Real flight results (Google Flights, search only) | serpapi.com → Your account → API key |
+| `DUFFEL_ACCESS_TOKEN` | Optional alternative flight source | app.duffel.com (live account for real airlines) |
 | `GOOGLE_MAPS_API_KEY` | Drive/transit times, addresses, hospital search | Google Cloud → Routes API, Geocoding API, Places API (New) |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Google map tiles | Google Cloud → Maps JavaScript API, restricted by HTTP referrer. Set **before** building |
 | `COPILOTKIT_TELEMETRY_DISABLED` | Optional | `true` |
+
+Sign-up is invite-only: admins (`ADMIN_EMAILS`) invite people from the Home base page, and only admins, invited
+people and existing accounts get sign-in links.
 
 Production refuses to start without `AUTH_URL` and `AUTH_RESEND_KEY` (see `src/lib/env-check.ts`), so a missing
 setting fails the deploy visibly rather than half-working.
@@ -42,7 +46,8 @@ disagree. Keep migrations additive while old code is still serving.
 
 ## Costs and caching
 
-- Flight searches are cached for 30 minutes per route and date (`api_cache`), so reopening a leg doesn't re-bill.
+- Flight searches are cached for 6 hours per route and date (`api_cache`), so reopening a leg doesn't use another
+  search. The app never books: you book on the airline's site.
 - Google Routes results are cached for 7 days per place pair and hour; geocodes for 90 days; Places searches 30 days.
 - The Claude helper keeps conversations in `agent_threads`, deletes a user's threads untouched for 30 days, and
   compacts long ones. `AGENT_MODEL` picks the model.

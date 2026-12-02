@@ -186,6 +186,14 @@ export const flightSelections = pgTable(
 );
 export type FlightSelection = typeof flightSelections.$inferSelect;
 
+// ---------- Invites: sign-up is invite-only after the first account ----------
+export const invites = pgTable("invites", {
+  email: text("email").primaryKey(), // lower-cased
+  invitedBy: text("invited_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+});
+export type Invite = typeof invites.$inferSelect;
+
 // ---------- Caches for paid APIs ----------
 export const apiCache = pgTable("api_cache", {
   key: text("key").primaryKey(),

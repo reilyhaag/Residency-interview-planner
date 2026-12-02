@@ -2,8 +2,8 @@ import "server-only";
 import type { FlightOffer, FlightSearch, FlightSegment } from "./types";
 
 /**
- * Duffel flight search (https://duffel.com/docs/api/v2/offer-requests). Test tokens (duffel_test_…) return
- * realistic fares from Duffel Airways plus real airline schedules; live tokens return bookable fares.
+ * Duffel flight search (https://duffel.com/docs/api/v2/offer-requests), an optional alternative to SerpApi. Real
+ * airline fares need a live (verified) Duffel account; test tokens mostly return Duffel's made-up test airline.
  * We only search: booking stays on the airline's own site so the applicant earns status and card points.
  */
 const API = "https://api.duffel.com/air/offer_requests?return_offers=true&supplier_timeout=15000";

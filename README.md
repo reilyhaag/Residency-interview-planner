@@ -2,7 +2,8 @@
 
 Plans travel for orthopaedic surgery residency interview season. Paste your interview list; the app finds each
 program, works out trips from your home base (drives for anything close, staying on the road for back-to-back
-days, going home when there's a free day), searches flights for each leg against the time you're actually free,
+days, going home when there's a free day), searches flights for each leg (Google Flights via SerpApi; search only, you book on the airline's site) against
+the time you're actually free,
 shows drive / transit / rideshare options at each airport, and recommends a credit card from the flights you pick.
 A Claude helper can look across all of it and put flights in front of you to pick.
 
@@ -20,7 +21,7 @@ npm run dev
 ```
 
 Without `AUTH_RESEND_KEY`, sign-in links print to the server console. Every external service is optional locally:
-no Duffel token means sample fares, no Google key means estimated drive times and OpenStreetMap, no Anthropic key
+no SerpApi key means sample fares, no Google key means estimated drive times and OpenStreetMap, no Anthropic key
 means the helper says it isn't available.
 
 | Command | What it does |
@@ -37,7 +38,8 @@ means the helper says it isn't available.
 - `src/lib/itinerary.ts`: the planner. Interviews (each with events: interview day, dinner, tour, second look) become
   trips and legs with "leave after" / "arrive by" windows. Pure and tested.
 - `src/lib/agenda.ts`: parses pasted lists ("Thu, Jan 7, 2027 &lt;tab&gt; HSS") and matches names to programs.
-- `src/lib/flights/`: Duffel search (cached 30 min) or sample fares, plus Google Flights / Kayak links.
+- `src/lib/flights/`: Google Flights via SerpApi (or Duffel), cached 6 hours; sample fares without a key; plus
+  Google Flights / Kayak links.
 - `src/lib/google/maps.ts`: Routes API (drive and transit), Geocoding, Places (hospitals). Cached in `api_cache`.
 - `src/lib/cards/`: card catalog (terms dated in `TERMS_CHECKED`) and the season recommender.
 - `src/lib/agent/`: the Claude helper, ported from doctor-tracker (CopilotKit + Messages API loop, stored

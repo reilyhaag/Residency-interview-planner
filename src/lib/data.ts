@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { flightSelections, interviewEvents, interviews, profiles, programs, type FlightSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
+import { flightSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode } from "@/lib/geo";
 import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
 import type { SeasonFlight } from "@/lib/cards/recommend";
@@ -153,3 +153,14 @@ export async function visiblePrograms(userId: string): Promise<Program[]> {
 }
 
 export { inPersonEvents };
+
+/** For the admin: everyone invited, and whether they've signed up yet. */
+export async function listPeople(): Promise<{ email: string; status: "member" | "invited"; since: string }[]> {
+  const [members, invited] = await Promise.all([db.select({ email: users.email }).from(users), db.select().from(invites).orderBy(asc(invites.createdAt))]);
+  const memberSet = new Set(members.map((m) => (m.email ?? "").toLowerCase()));
+  const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return [
+    ...members.filter((m) => m.email).map((m) => ({ email: m.email!, status: "member" as const, since: "" })),
+    ...invited.filter((i) => !memberSet.has(i.email)).map((i) => ({ email: i.email, status: "invited" as const, since: `Invited ${fmt(i.createdAt)}` })),
+  ];
+}

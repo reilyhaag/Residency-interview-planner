@@ -5,21 +5,8 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { allowSignInEmail } from "@/lib/rate-limit";
+import { mayGetSignInLink } from "@/lib/signup";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
-
-/**
- * Who may sign in. ALLOWED_EMAILS (comma-separated addresses or @domains) limits it; unset, anyone can make an
- * account. Each person only ever sees their own interviews.
- */
-export function mayGetSignInLink(email: string, allowed = process.env.ALLOWED_EMAILS) {
-  const list = (allowed ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (!list.length) return true;
-  const e = email.toLowerCase();
-  return list.some((a) => (a.startsWith("@") ? e.endsWith(a) : e === a));
-}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: DrizzleAdapter(db, {
@@ -38,13 +25,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       from: process.env.AUTH_EMAIL_FROM || "Interview Planner <onboarding@resend.dev>",
       maxAge: 24 * 60 * 60,
       async sendVerificationRequest({ identifier, url, request }) {
-        // Held-back links still land on "Check your email", so the screen says nothing about who may sign in.
+        // Held-back links still land on "Check your email", so the screen says nothing about the limit.
         if (!allowSignInEmail(identifier, request.headers)) {
           console.warn("[auth] sign-in email held back by the rate limit");
           return;
         }
-        if (!mayGetSignInLink(identifier)) {
-          console.warn("[auth] sign-in email held back: not on ALLOWED_EMAILS");
+        // Invite-only after the first account: same "Check your email" screen either way.
+        if (!(await mayGetSignInLink(identifier))) {
+          console.warn("[auth] sign-in email held back: not invited");
           return;
         }
         await sendEmail({
