@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { estimatedFare, getSeasonPlan, picksOf, shortName, stayCost } from "@/lib/data";
+import { costOf, getSeasonPlan, picksOf, shortName } from "@/lib/data";
 import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtLong, fmtRange, money } from "@/lib/format";
@@ -19,7 +19,8 @@ export default async function OverviewPage() {
   const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
   const flights = s.legs.filter((l) => l.mode === "fly");
   const picked = flights.filter((l) => s.picks.has(l.key)).length;
-  const airfare = flights.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
+  const cost = costOf(s);
+  const k = (n: number) => (n >= 1000 ? `$${(n / 1000).toFixed(1)}k` : money(n));
   const issues = findIssues(s.plan, labels, picksOf(s));
   const firstDate = s.rows.flatMap((r) => r.events.map((e) => e.date)).filter((d) => d >= today).sort()[0];
   const map = seasonMapData(s);
@@ -32,7 +33,7 @@ export default async function OverviewPage() {
     { icon: CalendarDays, value: s.rows.filter((r) => r.interview.status !== "cancelled").length, label: "Interviews" },
     { icon: Route, value: s.plan.trips.length, label: `Trips · ${s.plan.local.length} drives` },
     { icon: Plane, value: flights.length, label: "Flights" },
-    { icon: CircleDollarSign, value: airfare >= 1000 ? `$${(airfare / 1000).toFixed(1)}k` : money(airfare), label: "Est. airfare" },
+    { icon: CircleDollarSign, value: k(cost.total), label: `Est. total · ${k(cost.airfare)} air + ${k(cost.hotels)} hotels` },
   ];
 
   return (
@@ -173,15 +174,13 @@ export default async function OverviewPage() {
               {s.plan.trips.map((t) => {
                 const fl = t.legs.filter((l) => l.mode === "fly");
                 const done = fl.filter((l) => s.picks.has(l.key)).length;
-                const cost =
-                  fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0) +
-                  s.stays.filter((x) => x.tripIndex === t.index).reduce((n, x) => n + stayCost(s, x), 0);
+                const c = costOf(s, t.index);
                 const tight = t.legs.some(windowTooShort);
                 return (
-                  <tr key={t.index} className="border-t hover:bg-muted/50">
+                  <tr key={t.index} className="relative cursor-pointer border-t hover:bg-muted/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
                     <td className="px-5 py-3 whitespace-nowrap">{fmtRange(t.start, t.end)}</td>
                     <td className="px-2 py-3">
-                      <Link href={`/trips#trip-${t.index + 1}`} className="hover:underline">
+                      <Link href={`/trips/${t.stops[0].interviewId}`} className="hover:underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none">
                         {t.stops.map((x) => labels.get(x.interviewId)).join(", ")}
                       </Link>
                     </td>
@@ -191,7 +190,14 @@ export default async function OverviewPage() {
                     <td className="px-2 py-3 tabular-nums">
                       {done} / {fl.length}
                     </td>
-                    <td className="px-2 py-3 tabular-nums">{cost ? `~${money(cost)}` : "—"}</td>
+                    <td className="px-2 py-3 tabular-nums">
+                      {c.total ? `~${money(c.total)}` : "—"}
+                      {c.hotels > 0 && (
+                        <span className="block text-xs text-muted-foreground">
+                          {money(c.airfare)} air + {money(c.hotels)} hotels
+                        </span>
+                      )}
+                    </td>
                     <td className="px-5 py-3">
                       {tight ? (
                         <Badge variant="warning">

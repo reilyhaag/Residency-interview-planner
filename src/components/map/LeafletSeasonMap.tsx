@@ -2,9 +2,9 @@
 
 import "leaflet/dist/leaflet.css";
 import Link from "next/link";
-import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import { useEffect } from "react";
-import { bounds, COLORS, type LatLng, type MapProps } from "./types";
+import { bounds, byZ, COLORS, markerStyle, type LatLng, type MapProps } from "./types";
 
 /** A gentle arc between two points, so flight routes read as flights. */
 function arc(a: LatLng, b: LatLng, n = 24): [number, number][] {
@@ -63,25 +63,23 @@ export default function LeafletSeasonMap({ points, routes = [] }: MapProps) {
           }}
         />
       ))}
-      {points.map((p) => (
-        <CircleMarker
-          key={p.id}
-          center={p}
-          radius={p.kind === "home" ? 8 : 6}
-          pathOptions={{
-            color: COLORS.home,
-            weight: 2,
-            fillColor: p.kind === "home" ? COLORS.home : p.kind === "local" ? COLORS.local : p.kind === "program" ? COLORS.program : "#FFFFFF",
-            fillOpacity: 1,
-          }}
-        >
-          <Popup>
-            <strong>{p.label}</strong>
-            {p.sub && <div>{p.sub}</div>}
-            {p.href && <Link href={p.href}>Open</Link>}
-          </Popup>
-        </CircleMarker>
-      ))}
+      {[...points].sort(byZ).map((p) => {
+        const m = markerStyle(p);
+        return (
+          <CircleMarker key={p.id} center={p} radius={m.radius} pathOptions={{ color: m.stroke, weight: m.weight, fillColor: m.fill, fillOpacity: 1 }}>
+            {p.focus && (
+              <Tooltip permanent direction="top" offset={[0, -12]} className="map-focus-label">
+                {p.label}
+              </Tooltip>
+            )}
+            <Popup>
+              <strong>{p.label}</strong>
+              {p.sub && <div>{p.sub}</div>}
+              {p.href && <Link href={p.href}>Open</Link>}
+            </Popup>
+          </CircleMarker>
+        );
+      })}
       <Fit points={points} />
     </MapContainer>
   );

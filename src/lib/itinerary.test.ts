@@ -54,6 +54,14 @@ describe("planTrips", () => {
     expect(planTrips([iv("sd", "2027-03-18", SD)], { ...home, maxDriveHours: 2 }).trips).toHaveLength(1);
   });
 
+  it("uses the real road time from the exact address when it's known", () => {
+    // San Diego is under 4 hours on the straight-line estimate, but say traffic makes the real route 4.5 hours.
+    const road = (a: { lat: number }, b: { lat: number }) => (a.lat === SD.lat || b.lat === SD.lat ? { hours: 4.5, miles: 130 } : null);
+    const plan = planTrips([iv("sd", "2027-03-18", SD)], { ...home, road });
+    expect(plan.local).toHaveLength(0);
+    expect(plan.trips).toHaveLength(1);
+  });
+
   it("stays on the road for back-to-back days and goes home when there's a free day", () => {
     const plan = planTrips([iv("brown", "2027-02-08", PVD), iv("harvard", "2027-02-10", BOS), iv("umass", "2027-02-11", WOR)], home);
     expect(plan.trips.map((t) => t.stops.map((s) => s.interviewId))).toEqual([["brown"], ["harvard", "umass"]]);

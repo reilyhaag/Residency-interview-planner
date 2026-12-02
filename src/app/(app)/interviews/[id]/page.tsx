@@ -199,7 +199,7 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                     {stop.drivable ? "Drive from home" : stop.airport ? `Fly into ${stop.airport}` : "No airport found nearby"}
                   </p>
                   {trip && (
-                    <Link href={`/trips#trip-${trip.index + 1}`} className="inline-block font-medium text-chart-1 hover:underline">
+                    <Link href={`/trips/${trip.stops[0].interviewId}`} className="inline-block font-medium text-chart-1 hover:underline">
                       Open the trip →
                     </Link>
                   )}

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { APIProvider, Map, Marker, useMap } from "@vis.gl/react-google-maps";
-import { bounds, COLORS, type MapProps } from "./types";
+import { bounds, byZ, COLORS, markerStyle, type MapProps } from "./types";
 
 function Overlays({ points, routes = [] }: MapProps) {
   const map = useMap();
@@ -42,22 +42,29 @@ export function GoogleSeasonMap({ apiKey, ...props }: MapProps & { apiKey: strin
   return (
     <APIProvider apiKey={apiKey}>
       <Map defaultCenter={{ lat: 38.5, lng: -96 }} defaultZoom={4} gestureHandling="cooperative" disableDefaultUI zoomControl className="size-full">
-        {props.points.map((p) => (
-          <Marker
-            key={p.id}
-            position={p}
-            title={p.sub ? `${p.label} · ${p.sub}` : p.label}
-            onClick={() => p.href && router.push(p.href)}
-            icon={{
-              path: 0, // google.maps.SymbolPath.CIRCLE
-              scale: p.kind === "home" ? 8 : 6,
-              fillColor: p.kind === "home" ? COLORS.home : p.kind === "local" ? COLORS.local : p.kind === "program" ? COLORS.program : "#FFFFFF",
-              fillOpacity: 1,
-              strokeColor: COLORS.home,
-              strokeWeight: 2,
-            }}
-          />
-        ))}
+        {[...props.points].sort(byZ).map((p) => {
+          const m = markerStyle(p);
+          return (
+            <Marker
+              key={p.id}
+              position={p}
+              title={p.sub ? `${p.label} · ${p.sub}` : p.label}
+              onClick={() => p.href && router.push(p.href)}
+              zIndex={m.z}
+              label={p.focus ? { text: p.label, color: COLORS.home, fontWeight: "600", fontSize: "13px", className: "map-focus-label" } : undefined}
+              icon={{
+                path: 0, // google.maps.SymbolPath.CIRCLE
+                scale: m.radius,
+                fillColor: m.fill,
+                fillOpacity: 1,
+                strokeColor: m.stroke,
+                strokeWeight: m.weight,
+                // Put the focus label above the pin rather than on it (path units, scaled by `scale`).
+                labelOrigin: p.focus ? new google.maps.Point(0, -2.6) : undefined,
+              }}
+            />
+          );
+        })}
         <Overlays {...props} />
       </Map>
     </APIProvider>

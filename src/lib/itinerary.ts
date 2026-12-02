@@ -27,7 +27,22 @@ export type PlannerInterview = {
   continueFromPrevious?: boolean | null;
 };
 
-export type Home = { airport?: string | null; lat?: number | null; lng?: number | null; maxDriveHours?: number };
+export type Home = {
+  airport?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  maxDriveHours?: number;
+  /** Real driving between two exact places (Google Routes), looked up ahead of time; null to estimate. */
+  road?: (from: LatLng, to: LatLng) => { hours: number; miles: number } | null;
+};
+
+/** Driving hours and miles between two places: the real road route when known, else ~1.25x the straight line. */
+export function driveBetween(home: Home, a: LatLng, b: LatLng): { hours: number; miles: number; estimated: boolean } {
+  const r = home.road?.(a, b);
+  if (r) return { ...r, estimated: false };
+  const straight = kmToMiles(distanceKm(a, b));
+  return { hours: driveHoursFor(straight), miles: Math.round(straight * 1.25), estimated: true };
+}
 
 export type Stop = {
   interviewId: string;
@@ -71,7 +86,7 @@ export type Leg = {
   earliestDepart: string;
   latestArrive: string;
   mode: "fly" | "drive";
-  /** Straight-line miles between the two places. */
+  /** Driving miles between the two places (Google's road route when known, else estimated). */
   miles: number | null;
   /** Estimated driving hours (road miles at highway speed), for drive legs and for "could I drive this?". */
   driveHours: number | null;
@@ -160,8 +175,8 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
   const startAt = at(first.date, first.startTime || (first.kind === "interview" ? "07:00" : first.kind === "social" ? "18:00" : "09:00"));
   const endAt = events.map(endOf).sort().at(-1)!;
   const homeLoc = homeLocation(home);
-  const miles = homeLoc && location ? kmToMiles(distanceKm(homeLoc, location)) : null;
-  const drivable = miles != null && driveHoursFor(miles) <= (home.maxDriveHours ?? DEFAULT_MAX_DRIVE_HOURS);
+  const drive = homeLoc && location ? driveBetween(home, homeLoc, location) : null;
+  const drivable = drive != null && drive.hours <= (home.maxDriveHours ?? DEFAULT_MAX_DRIVE_HOURS);
   return {
     interviewId: i.id,
     programName: i.programName,
@@ -240,12 +255,11 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     const leg = (from: LegEnd, to: LegEnd, fromStop: Stop | null, toStop: Stop | null, window: { date: string; earliestDepart: string; latestArrive: string }) => {
       const fromAirport = fromStop ? fromStop.airport : homeAirport;
       const toAirport = toStop ? toStop.airport : homeAirport;
-      const miles = (() => {
-        const a = fromStop ? fromStop.location : homeLoc;
-        const b = toStop ? toStop.location : homeLoc;
-        return a && b ? Math.round(kmToMiles(distanceKm(a, b))) : null;
-      })();
-      const driveHours = miles != null ? driveHoursFor(miles) : null;
+      const a = fromStop ? fromStop.location : homeLoc;
+      const b = toStop ? toStop.location : homeLoc;
+      const road = a && b ? driveBetween(home, a, b) : null;
+      const miles = road ? road.miles : null;
+      const driveHours = road ? road.hours : null;
       const drive = (driveHours != null && driveHours <= maxDrive) || (!!fromAirport && fromAirport === toAirport);
       legs.push({
         key: `${from.kind === "home" ? "home" : from.interviewId}>${to.kind === "home" ? "home" : to.interviewId}`,

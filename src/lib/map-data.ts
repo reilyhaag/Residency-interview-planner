@@ -19,6 +19,8 @@ export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPo
     points.push({
       id: r.interview.id,
       kind: locals.has(r.interview.id) ? "local" : "interview",
+      // On a one-trip map, every stop is what the map is about: big pins with names.
+      focus: inTrip != null,
       label: shortName(r.program),
       sub: interviewDay(r.events)?.date,
       href: `/interviews/${r.interview.id}`,

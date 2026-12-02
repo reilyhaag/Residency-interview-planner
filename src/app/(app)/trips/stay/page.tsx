@@ -5,6 +5,7 @@ import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
+import { MapLegend } from "@/components/map/MapLegend";
 import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
 import { UsageLimitError } from "@/lib/usage";
@@ -35,14 +36,14 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
   const pick = s.hotelPicks.get(stay.key);
   const stayRef = { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut };
   const points = [
-    ...(stay.location ? [{ id: "interview", kind: "interview" as const, label: name, sub: "Interview", lat: stay.location.lat, lng: stay.location.lng }] : []),
-    ...hotels.filter((h) => h.lat != null && h.lng != null).map((h) => ({ id: h.id, kind: "program" as const, label: h.name, sub: h.nightly ? `${money(h.nightly)}/night` : undefined, lat: h.lat!, lng: h.lng! })),
+    ...(stay.location ? [{ id: "interview", kind: "interview" as const, focus: true, label: name, sub: "Interview site", lat: stay.location.lat, lng: stay.location.lng }] : []),
+    ...hotels.filter((h) => h.lat != null && h.lng != null).map((h) => ({ id: h.id, kind: "hotel" as const, picked: pick?.hotel.id === h.id, label: h.name, sub: h.nightly ? `${money(h.nightly)}/night` : undefined, lat: h.lat!, lng: h.lng! })),
   ];
 
   return (
     <div className="space-y-5">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href={`/trips#trip-${stay.tripIndex + 1}`}>Trip {stay.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
+        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href="/trips">Trips</Link> <span aria-hidden>/</span> <Link href={`/trips/${s.plan.trips[stay.tripIndex].stops[0].interviewId}`}>Trip {stay.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
         <span className="text-foreground">Hotel</span>
       </nav>
       <div>
@@ -77,7 +78,10 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
         </Card>
       )}
 
-      <SeasonMap points={points} height={320} />
+      <div className="space-y-2">
+        <SeasonMap points={points} height={320} />
+        <MapLegend items={[["focus", `${name} (interview)`], ...(pick ? ([["picked", "Your hotel"]] as const) : []), ["hotel", "Other hotels"]]} />
+      </div>
 
       <Card className="gap-0 py-0">
         <CardHeader className="py-4">
