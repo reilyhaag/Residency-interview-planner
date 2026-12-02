@@ -19,6 +19,10 @@ export type Prefs = {
   ownedCards: string[];
   pointValues?: Record<string, number>; // card id -> cents per point
   bagFee?: number; // dollars per checked bag, per flight
+  /** Hotel spend this season (picked hotels, plus typical rates for the rest). */
+  hotelSpend?: number;
+  /** Count the welcome bonus in the first-year value (default true). */
+  countWelcomeBonus?: boolean;
 };
 
 export type LoungeVisit = { airport: string; date: string; network: LoungeNetwork; label: string };
@@ -28,13 +32,20 @@ export type CardScore = {
   owned: boolean;
   overBudget: boolean;
   points: number;
+  /** Of those points, the ones earned on hotels. */
+  hotelPoints: number;
   pointsValue: number;
+  /** The welcome bonus in dollars (points at the card's value, plus any statement credit). */
+  bonusValue: number;
   creditsValue: number;
   bagSavings: number;
   loungeVisits: LoungeVisit[];
   loungeValue: number;
   fee: number;
+  /** First-year value: everything above, welcome bonus included, minus the first year's fee. */
   net: number;
+  /** A normal year after that: no welcome bonus, the full annual fee. */
+  ongoingNet: number;
   reasons: string[];
 };
 
@@ -63,14 +74,23 @@ export function scoreCard(card: Card, flights: SeasonFlight[], prefs: Prefs): Ca
     }
   }
 
+  // Hotels earn too: booked direct at the card's hotel rate (1x when it has none).
+  const hotelSpend = prefs.hotelSpend ?? 0;
+  const hotelPoints = Math.round(hotelSpend * (card.hotelRate ?? 1));
+  points += hotelPoints;
+
   const pointsValue = Math.round((points * cpp) / 100);
-  const travelCredit = Math.min(card.travelCredit ?? 0, airfare);
+  const bonus = prefs.countWelcomeBonus === false ? undefined : card.welcomeBonus;
+  const bonusValue = bonus ? Math.round((bonus.points * cpp) / 100 + (bonus.cash ?? 0)) : 0;
+  const travelCredit = Math.min(card.travelCredit ?? 0, airfare + hotelSpend);
   // Airline-fee credits only cover fees, like bags: they're worth what they'd actually pay for.
   const feeCredit = Math.min(card.airlineFeeCredit ?? 0, Math.max(0, prefs.checkedBags * bagFee * flights.length - bagSavings));
   const creditsValue = Math.round(travelCredit + feeCredit);
   const loungeValue = visits.length * prefs.loungeVisitValue;
   const fee = card.firstYearFee ?? card.annualFee;
-  const net = pointsValue + creditsValue + bagSavings + loungeValue - fee;
+  const net = pointsValue + bonusValue + creditsValue + bagSavings + loungeValue - fee;
+  const ongoingNet = pointsValue + creditsValue + bagSavings + loungeValue - card.annualFee;
+  const seasonSpend = airfare + hotelSpend;
 
   const reasons: string[] = [];
   if (card.airline) {
@@ -82,6 +102,17 @@ export function scoreCard(card: Card, flights: SeasonFlight[], prefs: Prefs): Ca
     for (const v of visits) byAirport.set(`${v.label} ${v.airport}`, (byAirport.get(`${v.label} ${v.airport}`) ?? 0) + 1);
     reasons.push(`Lounge visits: ${[...byAirport].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(", ")}`);
   }
+  if (bonus) {
+    const offer = `${bonus.points.toLocaleString()} ${card.airline ? "miles" : "points"}${bonus.cash ? ` + $${bonus.cash}` : ""} after $${bonus.spend.toLocaleString()} in ${bonus.months} months`;
+    reasons.push(
+      seasonSpend >= bonus.spend
+        ? `Welcome bonus: ${offer} (your season's travel alone covers the spend)`
+        : `Welcome bonus: ${offer}; your season's travel is ~$${Math.round(seasonSpend).toLocaleString()}, so you'd need other spending on it too`,
+    );
+    if (bonus.extra) reasons.push(`Also in the offer: ${bonus.extra}`);
+    if (bonus.endsOn) reasons.push(`Offer ends ${bonus.endsOn}`);
+  }
+  if (card.hotelRate && card.hotelRate > 1 && hotelSpend) reasons.push(`${card.hotelRate}x on hotels: ${hotelPoints.toLocaleString()} points on your hotel nights`);
   if (card.portalAirfareRate) reasons.push(`${card.portalAirfareRate}x if you book flights through ${card.issuer}'s travel site`);
   if (card.priorityPass) reasons.push("Priority Pass lounges too (coverage varies by airport)");
   if (card.firstYearFee === 0) reasons.push(`No fee the first year, then $${card.annualFee}`);
@@ -91,13 +122,16 @@ export function scoreCard(card: Card, flights: SeasonFlight[], prefs: Prefs): Ca
     owned: prefs.ownedCards.includes(card.id),
     overBudget: card.annualFee > prefs.maxAnnualFee,
     points: Math.round(points),
+    hotelPoints,
     pointsValue,
+    bonusValue,
     creditsValue,
     bagSavings,
     loungeVisits: visits,
     loungeValue,
     fee,
     net,
+    ongoingNet,
     reasons,
   };
 }

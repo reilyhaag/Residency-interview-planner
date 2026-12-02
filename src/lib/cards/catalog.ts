@@ -66,7 +66,29 @@ export type Card = {
   priorityPass?: boolean;
   /** Free first checked bag on its airline. */
   freeBag?: boolean;
+  /** Points per dollar on hotels booked directly, and through the issuer's travel site if better. Defaults to 1. */
+  hotelRate?: number;
+  portalHotelRate?: number;
+  /** The public new-cardmember offer. */
+  welcomeBonus?: WelcomeBonus;
   perks: string[];
+  /** Where these terms came from. */
+  sources?: string[];
+};
+
+export type WelcomeBonus = {
+  /** Points or miles. */
+  points: number;
+  /** Plus any statement credit, in dollars. */
+  cash?: number;
+  /** Spend this much... */
+  spend: number;
+  /** ...within this many months of opening. */
+  months: number;
+  /** Anything else in the offer (companion certificate, etc.), as words. */
+  extra?: string;
+  /** Limited-time offers: the last day to apply, YYYY-MM-DD. */
+  endsOn?: string;
 };
 
 export const CARDS: Card[] = [

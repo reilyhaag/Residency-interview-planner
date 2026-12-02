@@ -34,6 +34,20 @@ describe("scoreCard", () => {
   });
 });
 
+describe("welcome bonus and hotels", () => {
+  const card = { ...cardById("chase_sapphire_preferred")!, annualFee: 95, firstYearFee: undefined, pointValue: 1.5, hotelRate: 3, welcomeBonus: { points: 60000, spend: 5000, months: 3 } };
+  it("counts the bonus in the first year only, and earns on hotels", () => {
+    const s = scoreCard(card, [f("UA", 1000, ["SFO"])], { ...prefs, hotelSpend: 1000 });
+    expect(s.hotelPoints).toBe(3000);
+    expect(s.bonusValue).toBe(900); // 60,000 at 1.5 cents
+    expect(s.net - s.ongoingNet).toBe(900);
+    expect(s.reasons.some((r) => r.includes("need other spending"))).toBe(true); // $2,000 of travel < $5,000
+  });
+  it("can leave the bonus out", () => {
+    expect(scoreCard(card, [], { ...prefs, countWelcomeBonus: false }).bonusValue).toBe(0);
+  });
+});
+
 describe("recommendCards", () => {
   it("puts owned and over-budget cards last", () => {
     const flights = [f("DL", 500, ["LAX"]), f(null, 300, ["LAX"])];

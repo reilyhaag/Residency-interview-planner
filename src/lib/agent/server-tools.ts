@@ -180,11 +180,15 @@ export const serverTools = [
         loungeVisitValue: s.profile.loungeVisitValue,
         maxAnnualFee: s.profile.maxAnnualFee,
         ownedCards: s.profile.ownedCards,
+        hotelSpend: costOf(s).hotels,
       });
       return scores.slice(0, 6).map((x) => ({
         card: x.card.name,
         annualFee: x.card.annualFee,
-        net: x.net,
+        firstYearNet: x.net,
+        laterYearsNet: x.ongoingNet,
+        welcomeBonus: x.card.welcomeBonus ?? null,
+        welcomeBonusValue: x.bonusValue,
         pointsValue: x.pointsValue,
         credits: x.creditsValue,
         loungeVisits: x.loungeVisits.length,

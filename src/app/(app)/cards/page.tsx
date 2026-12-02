@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getSeasonPlan, seasonFlights } from "@/lib/data";
+import { costOf, getSeasonPlan, seasonFlights } from "@/lib/data";
 import { bestForLounges, recommendCards, type CardScore } from "@/lib/cards/recommend";
 import { TERMS_CHECKED } from "@/lib/cards/catalog";
 import { money } from "@/lib/format";
@@ -12,13 +12,14 @@ const AIRLINE: Record<string, string> = { AA: "American", DL: "Delta", UA: "Unit
 
 function Breakdown({ s }: { s: CardScore }) {
   const cells = [
-    { label: "Points on flights", value: money(s.pointsValue), note: `${s.points.toLocaleString()} pts` },
+    { label: "Points on flights + hotels", value: money(s.pointsValue), note: `${s.points.toLocaleString()} pts` },
+    { label: "Welcome bonus", value: s.bonusValue ? money(s.bonusValue) : "—", note: s.card.welcomeBonus ? `${s.card.welcomeBonus.points.toLocaleString()} pts` : undefined },
     { label: "Credits you'd use", value: money(s.creditsValue) },
     { label: "Lounge visits", value: `${s.loungeVisits.length} · ${money(s.loungeValue)}` },
     { label: s.bagSavings ? "Bag fees saved" : "Annual fee", value: s.bagSavings ? money(s.bagSavings) : `−${money(s.fee)}` },
   ];
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
       {cells.map((c) => (
         <div key={c.label} className="rounded-2xl bg-muted p-3">
           <p className="text-xs text-muted-foreground">{c.label}</p>
@@ -34,7 +35,8 @@ export default async function CardsPage() {
   const user = await requireUser();
   const s = await getSeasonPlan(user.id);
   const flights = seasonFlights(s);
-  const prefs = { checkedBags: s.profile.checkedBags, loungeVisitValue: s.profile.loungeVisitValue, maxAnnualFee: s.profile.maxAnnualFee, ownedCards: s.profile.ownedCards };
+  const hotelSpend = costOf(s).hotels;
+  const prefs = { checkedBags: s.profile.checkedBags, loungeVisitValue: s.profile.loungeVisitValue, maxAnnualFee: s.profile.maxAnnualFee, ownedCards: s.profile.ownedCards, hotelSpend };
   const scores = recommendCards(flights, prefs);
   const top = scores[0];
   const lounge = bestForLounges(scores);
@@ -103,10 +105,14 @@ export default async function CardsPage() {
                   {sc.card.annualFee ? `${money(sc.card.annualFee)} a year` : "No annual fee"} · {sc.card.perks.slice(0, 2).join(" · ")}
                 </CardDescription>
                 <CardAction className="text-right">
-                  <p className="text-xs text-muted-foreground">Net this season</p>
+                  <p className="text-xs text-muted-foreground">First year, with bonus</p>
                   <p className={cn("text-2xl font-light", sc.net >= 0 ? "text-chart-1" : "text-muted-foreground")}>
                     {sc.net >= 0 ? "+" : "−"}
                     {money(Math.abs(sc.net))}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Later years {sc.ongoingNet >= 0 ? "+" : "−"}
+                    {money(Math.abs(sc.ongoingNet))}
                   </p>
                   {sc.owned && <Badge variant="quiet">You have it</Badge>}
                   {sc.overBudget && <Badge variant="quiet">Over your fee limit</Badge>}
