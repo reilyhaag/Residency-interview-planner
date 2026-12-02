@@ -217,9 +217,13 @@ type PlacesResponse = {
   }[];
 };
 
+// When Google refuses the key (API not enabled on it), stop asking for an hour instead of on every page load.
+let placesRefusedUntil = 0;
+class PlacesRefused extends Error {}
+
 export async function searchHospitals(query: string): Promise<PlaceHit[]> {
-  if (!KEY() || query.trim().length < 3) return [];
-  return cached(`places:${query.trim().toLowerCase()}`, 30 * 86_400_000, async () => {
+  if (!KEY() || query.trim().length < 3 || Date.now() < placesRefusedUntil) return [];
+  return cached(`places:${query.trim().toLowerCase()}`, 30 * 86_400_000, async (): Promise<PlaceHit[]> => {
     const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
       headers: {
@@ -230,6 +234,10 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
       body: JSON.stringify({ textQuery: query, includedType: "hospital", regionCode: "US", pageSize: 8 }),
       signal: AbortSignal.timeout(10_000),
     });
+    if (res.status === 403) {
+      placesRefusedUntil = Date.now() + 3_600_000;
+      throw new PlacesRefused();
+    }
     if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const body = (await res.json()) as PlacesResponse;
     return (body.places ?? [])
@@ -247,5 +255,9 @@ export async function searchHospitals(query: string): Promise<PlaceHit[]> {
           website: p.websiteUri,
         };
       });
+  }).catch((e) => {
+    if (!(e instanceof PlacesRefused)) throw e;
+    console.error("[places] Google refused the key: enable Places API (New) for GOOGLE_MAPS_API_KEY. Pausing lookups for an hour.");
+    return [];
   });
 }
