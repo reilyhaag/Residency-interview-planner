@@ -1,0 +1,428 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+/* Bold & Clear palette: lets components strengthen colors that aren't tokens (care-area chips). */
+@custom-variant bold (&:is([data-palette="bold"] *));
+
+@theme inline {
+  --color-status-info: var(--status-info);
+  --color-status-info-foreground: var(--status-info-foreground);
+  --color-status-success: var(--status-success);
+  --color-status-success-foreground: var(--status-success-foreground);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-foreground: var(--status-warning-foreground);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-foreground: var(--status-danger-foreground);
+  --color-status-quiet: var(--status-quiet);
+  --color-status-quiet-foreground: var(--status-quiet-foreground);
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-field-border: var(--field-border);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Surfaces are shared by every palette; palettes below only change text weight,
+   outlines, the action color and status colors. Clinic Blue is the default. */
+:root {
+  --background: #F5F5F6;
+  --card: #FFFFFF;
+  --popover: #FFFFFF;
+  --secondary: #EFEFF1;
+  --muted: #EFEFF1;
+  --accent: #EFEFF1;
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+/* Dark mode: neutral greys, lighter surfaces for raised elements. */
+.dark {
+  --background: #131315;
+  --card: #1C1C1F;
+  --popover: #1C1C1F;
+  --secondary: #27272A;
+  --muted: #27272A;
+  --accent: #27272A;
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* Palettes. Each sets its full color set so a preview of one palette can sit
+   inside a page using another (see the settings page). */
+/* Clinic Blue */
+:root,
+[data-palette="blue"] {
+  --foreground: #111114;
+  --card-foreground: #111114;
+  --popover-foreground: #111114;
+  --secondary-foreground: #111114;
+  --accent-foreground: #111114;
+  --muted-foreground: #4B4B53;
+  --border: #D4D4D8;
+  --input: #E4E4E7;
+  --field-border: #80808A;
+  --primary: #1D4ED8;
+  --primary-foreground: #FFFFFF;
+  --ring: #1D4ED8;
+  --destructive: #B91C1C;
+  --status-info: #DBEAFE;
+  --status-info-foreground: #1E40AF;
+  --status-success: #DCFCE7;
+  --status-success-foreground: #166534;
+  --status-warning: #FEF3C7;
+  --status-warning-foreground: #92400E;
+  --status-danger: #FEE2E2;
+  --status-danger-foreground: #991B1B;
+  --status-quiet: #F1F5F9;
+  --status-quiet-foreground: #475569;
+}
+
+/* Sage & Teal */
+[data-palette="sage"] {
+  --foreground: #111114;
+  --card-foreground: #111114;
+  --popover-foreground: #111114;
+  --secondary-foreground: #111114;
+  --accent-foreground: #111114;
+  --muted-foreground: #4B4B53;
+  --border: #D4D4D8;
+  --input: #E4E4E7;
+  --field-border: #80808A;
+  --primary: #0F766E;
+  --primary-foreground: #FFFFFF;
+  --ring: #0F766E;
+  --destructive: #9A3412;
+  --status-info: #D9EEFB;
+  --status-info-foreground: #0B4F7A;
+  --status-success: #DDF3E4;
+  --status-success-foreground: #1D6537;
+  --status-warning: #FBEFC5;
+  --status-warning-foreground: #795504;
+  --status-danger: #FBE3DA;
+  --status-danger-foreground: #9A3412;
+  --status-quiet: #EEEBE6;
+  --status-quiet-foreground: #57534E;
+}
+
+/* Bold & Clear */
+[data-palette="bold"] {
+  --foreground: #0A0A0C;
+  --card-foreground: #0A0A0C;
+  --popover-foreground: #0A0A0C;
+  --secondary-foreground: #0A0A0C;
+  --accent-foreground: #0A0A0C;
+  --muted-foreground: #3A3A42;
+  --border: #8A8A94;
+  --input: #E4E4E7;
+  --field-border: #8A8A94;
+  --primary: #4338CA;
+  --primary-foreground: #FFFFFF;
+  --ring: #4338CA;
+  --destructive: #B91C1C;
+  --status-info: #1D4ED8;
+  --status-info-foreground: #FFFFFF;
+  --status-success: #15803D;
+  --status-success-foreground: #FFFFFF;
+  --status-warning: #A16207;
+  --status-warning-foreground: #FFFFFF;
+  --status-danger: #B91C1C;
+  --status-danger-foreground: #FFFFFF;
+  --status-quiet: #4B5563;
+  --status-quiet-foreground: #FFFFFF;
+}
+
+.dark,
+.dark[data-palette="blue"],
+.dark [data-palette="blue"] {
+  --foreground: #ECECEE;
+  --card-foreground: #ECECEE;
+  --popover-foreground: #ECECEE;
+  --secondary-foreground: #ECECEE;
+  --accent-foreground: #ECECEE;
+  --muted-foreground: #ABABB2;
+  --border: #323236;
+  --input: #3A3A3F;
+  --field-border: #67676E;
+  --primary: #8AB4F8;
+  --primary-foreground: #0B1A33;
+  --ring: #8AB4F8;
+  --destructive: #F2A7AE;
+  --status-info: #1F2B3E;
+  --status-info-foreground: #A8C7FA;
+  --status-success: #1D3027;
+  --status-success-foreground: #8FD5A6;
+  --status-warning: #382D17;
+  --status-warning-foreground: #E8C27A;
+  --status-danger: #3B2024;
+  --status-danger-foreground: #F2A7AE;
+  --status-quiet: #2A2D33;
+  --status-quiet-foreground: #C1C6CE;
+}
+
+.dark[data-palette="sage"],
+.dark [data-palette="sage"] {
+  --foreground: #ECECEE;
+  --card-foreground: #ECECEE;
+  --popover-foreground: #ECECEE;
+  --secondary-foreground: #ECECEE;
+  --accent-foreground: #ECECEE;
+  --muted-foreground: #ABABB2;
+  --border: #323236;
+  --input: #3A3A3F;
+  --field-border: #67676E;
+  --primary: #7DCFC0;
+  --primary-foreground: #062A24;
+  --ring: #7DCFC0;
+  --destructive: #F0AE97;
+  --status-info: #1D2B33;
+  --status-info-foreground: #9CCBE4;
+  --status-success: #1F2F24;
+  --status-success-foreground: #9AD3AA;
+  --status-warning: #352D1A;
+  --status-warning-foreground: #E3C784;
+  --status-danger: #3A231D;
+  --status-danger-foreground: #F0AE97;
+  --status-quiet: #2C2B28;
+  --status-quiet-foreground: #C9C5BD;
+}
+
+.dark[data-palette="bold"],
+.dark [data-palette="bold"] {
+  --foreground: #F7F7F8;
+  --card-foreground: #F7F7F8;
+  --popover-foreground: #F7F7F8;
+  --secondary-foreground: #F7F7F8;
+  --accent-foreground: #F7F7F8;
+  --muted-foreground: #D2D2D8;
+  --border: #4A4A52;
+  --input: #3A3A3F;
+  --field-border: #7E7E88;
+  --primary: #A8B1FF;
+  --primary-foreground: #11143A;
+  --ring: #A8B1FF;
+  --destructive: #F4A9A9;
+  --status-info: #A8C7FA;
+  --status-info-foreground: #0B1A33;
+  --status-success: #9BDCAE;
+  --status-success-foreground: #06240F;
+  --status-warning: #F0CC7E;
+  --status-warning-foreground: #2A1A02;
+  --status-danger: #F4A9A9;
+  --status-danger-foreground: #2E0707;
+  --status-quiet: #C9CDD4;
+  --status-quiet-foreground: #1B1E24;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  /* Visible keyboard focus on links and custom controls that don't style it themselves. */
+  a:focus-visible,
+  summary:focus-visible {
+    @apply rounded-[inherit] outline-2 outline-offset-2 outline-ring;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  /* Text size setting (see src/lib/text-size.ts). */
+  html[data-text-size="large"] {
+    font-size: 112.5%;
+  }
+  html[data-text-size="xlarge"] {
+    font-size: 125%;
+  }
+}
+/* ---------------------------------------------------------------------------------------------
+   Helper spotlight: what the helper is touching right now (see components/assistant/Spotlight).
+   reading = looking at it · scan = sweeping a list · editing = a card waits for him ·
+   saved = just changed · hover = he's pointing at a step in the helper.
+   --------------------------------------------------------------------------------------------- */
+@keyframes agent-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 45%, transparent),
+      0 0 16px 2px color-mix(in oklab, var(--primary) 18%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 85%, transparent),
+      0 0 28px 6px color-mix(in oklab, var(--primary) 30%, transparent);
+  }
+}
+@keyframes agent-scan {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; background-color: transparent; }
+  35% {
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 55%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 7%, transparent);
+  }
+}
+@keyframes agent-saved {
+  0%, 45% {
+    box-shadow: 0 0 0 3px var(--status-success), 0 0 30px 6px color-mix(in oklab, var(--status-success) 50%, transparent);
+    background-color: color-mix(in oklab, var(--status-success) 18%, transparent);
+  }
+  100% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-success) 60%, transparent); background-color: transparent; }
+}
+@keyframes agent-chip-in {
+  from { opacity: 0; transform: translateY(-30%) scale(0.9); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+@keyframes agent-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.5); opacity: 0.6; }
+}
+@keyframes agent-orbit {
+  to { transform: rotate(1turn); }
+}
+
+[data-agent] {
+  position: relative;
+  border-radius: var(--agent-radius, 1.5rem);
+  scroll-margin: 6rem;
+  transition: box-shadow 0.3s, background-color 0.3s;
+}
+[data-agent="reading"]:not([data-agent-nav]) { animation: agent-breathe 1.6s ease-in-out infinite; }
+[data-agent="scan"] {
+  animation: agent-scan 1.4s ease-in-out both;
+  animation-delay: calc(var(--agent-i, 0) * 90ms);
+}
+[data-agent="editing"]:not([data-agent-nav]) {
+  box-shadow: 0 0 0 3px var(--primary), 0 0 0 9px color-mix(in oklab, var(--primary) 14%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 5%, transparent);
+}
+[data-agent="hover"]:not([data-agent-nav]) {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 70%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 6%, transparent);
+}
+[data-agent="saved"]:not([data-agent-nav]) { animation: agent-saved 2.8s ease-out both; }
+
+/* The little "Helper is …" tag on the thing being touched. */
+[data-agent-label]::after {
+  content: "✦ " attr(data-agent-label);
+  position: absolute;
+  top: 0;
+  right: 1rem;
+  z-index: 5;
+  transform: translateY(-50%);
+  /* Small targets (a button) still get the whole tag; it grows to the left. */
+  max-width: min(16rem, 80vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 0.125rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  pointer-events: none;
+  box-shadow: 0 2px 8px color-mix(in oklab, var(--primary) 35%, transparent);
+  animation: agent-chip-in 0.25s ease-out both;
+}
+[data-agent="saved"][data-agent-label]::after {
+  background: var(--status-success);
+  color: var(--status-success-foreground);
+}
+
+/* Nav links: a small live dot rather than a glow. */
+[data-agent][data-agent-nav]::after {
+  content: "";
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--background);
+  animation: agent-dot 1.2s ease-in-out infinite;
+}
+[data-agent="saved"][data-agent-nav]::after { background: var(--status-success); animation: none; }
+
+/* The helper's presence mark: a ring that orbits while it works. */
+.helper-orb { position: relative; isolation: isolate; }
+.helper-orb[data-state="working"]::before,
+.helper-orb[data-state="waiting"]::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  z-index: -1;
+  border-radius: 999px;
+  background: conic-gradient(from 0deg, transparent 0 55%, var(--primary) 85%, transparent);
+  animation: agent-orbit 1.1s linear infinite;
+}
+.helper-orb[data-state="waiting"]::before {
+  background: color-mix(in oklab, var(--primary) 45%, transparent);
+  animation: agent-dot 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-agent],
+  [data-agent]::after,
+  .helper-orb::before {
+    animation: none !important;
+  }
+  [data-agent="reading"]:not([data-agent-nav]),
+  [data-agent="saved"]:not([data-agent-nav]) {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 70%, transparent);
+  }
+}
