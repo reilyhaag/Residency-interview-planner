@@ -9,8 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview } from "@/lib/actions";
-import type { proposeEventsSchema, proposeHomeBaseSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
+import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, pickHotel } from "@/lib/actions";
+import type { proposeEventsSchema, proposeHomeBaseSchema, proposeHotelSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
 import { EVENT_LABEL, fmtDay, fmtTime, money } from "@/lib/format";
 import { usePendingAnswer } from "./pending-answer";
 
@@ -229,6 +229,31 @@ export function HomeBaseCard(p: CardProps<z.infer<typeof proposeHomeBaseSchema>>
       {a.address && <p>{a.address}</p>}
       {a.airport && <p>Home airport {a.airport}</p>}
       {a.maxDriveHours != null && <p>Drive anything under {a.maxDriveHours} hours</p>}
+    </Proposal>
+  );
+}
+
+export function HotelCard(p: CardProps<z.infer<typeof proposeHotelSchema>>) {
+  const a = p.args;
+  const h = a.hotel;
+  return (
+    <Proposal {...p} title={`Hotel for ${a.interviewLabel ?? "your stay"}`} applyLabel="Pick" ready={!!(a.stay && h?.name)} apply={() => pickHotel(a.stay!, h as never)}>
+      {h?.name && <p className="font-medium">{h.name}</p>}
+      {a.stay && (
+        <p className="text-muted-foreground">
+          {fmtDay(a.stay.checkIn)} → {fmtDay(a.stay.checkOut)} · {a.stay.nights} night{a.stay.nights > 1 ? "s" : ""}
+        </p>
+      )}
+      {h && (
+        <p>
+          {h.nightly != null && `${money(h.nightly)}/night`}
+          {h.total != null && ` · ${money(h.total)} total`}
+          {h.miles != null && ` · ${h.miles} mi away`}
+          {h.rating != null && ` · ${h.rating.toFixed(1)}★`}
+        </p>
+      )}
+      {a.why && <p>{a.why}</p>}
+      {h?.provider === "sample" && <p className="text-xs text-status-warning-foreground">Sample hotel</p>}
     </Proposal>
   );
 }

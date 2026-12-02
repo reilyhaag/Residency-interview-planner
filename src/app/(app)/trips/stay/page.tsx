@@ -1,0 +1,137 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ExternalLink, Star } from "lucide-react";
+import { requireUser } from "@/auth";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { SeasonMap } from "@/components/map/SeasonMap";
+import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
+import { rankHotels, searchHotels } from "@/lib/hotels";
+import type { HotelSearchResult } from "@/lib/hotel-types";
+import { fmtDay, fmtTime, money } from "@/lib/format";
+import { HotelPickControls, PickHotelButton } from "./HotelButtons";
+
+export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string }> }) {
+  const { key } = await searchParams;
+  const user = await requireUser();
+  const s = await getSeasonPlan(user.id);
+  const stay = s.stays.find((x) => x.key === key);
+  if (!stay) notFound();
+  const row = s.rows.find((r) => r.interview.id === stay.interviewId)!;
+  const name = shortName(row.program);
+  const place = row.interview.address || [row.program.hospital ?? row.program.name, row.program.city, row.program.state].filter(Boolean).join(", ");
+  const day = interviewDay(row.events);
+
+  let result: HotelSearchResult | null = null;
+  try {
+    result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut });
+  } catch (e) {
+    console.error("[hotels] search failed", e);
+  }
+  const hotels = result ? rankHotels(result.hotels).slice(0, 15) : [];
+  const pick = s.hotelPicks.get(stay.key);
+  const stayRef = { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut };
+  const points = [
+    ...(stay.location ? [{ id: "interview", kind: "interview" as const, label: name, sub: "Interview", lat: stay.location.lat, lng: stay.location.lng }] : []),
+    ...hotels.filter((h) => h.lat != null && h.lng != null).map((h) => ({ id: h.id, kind: "program" as const, label: h.name, sub: h.nightly ? `${money(h.nightly)}/night` : undefined, lat: h.lat!, lng: h.lng! })),
+  ];
+
+  return (
+    <div className="space-y-5">
+      <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
+        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href={`/trips#trip-${stay.tripIndex + 1}`}>Trip {stay.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
+        <span className="text-foreground">Hotel</span>
+      </nav>
+      <div>
+        <p className="text-sm text-muted-foreground">
+          {fmtDay(stay.checkIn)} – {fmtDay(stay.checkOut)} · {stay.nights} night{stay.nights > 1 ? "s" : ""}
+        </p>
+        <h1 className="mt-1 text-3xl font-normal tracking-tight">Hotels near {name}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Near {place}
+          {day?.startTime && ` · interview starts ${fmtTime(day.startTime)}`}
+        </p>
+      </div>
+
+      {pick && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="font-medium">Your pick</CardTitle>
+            <CardAction>
+              <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Tentative"}</Badge>
+            </CardAction>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-4">
+            <div className="flex-1">
+              <p className="text-lg">{pick.hotel.name}</p>
+              <p className="text-sm text-muted-foreground">
+                {pick.hotel.nightly != null && `${money(pick.hotel.nightly)}/night · `}
+                {pick.hotel.miles != null && `${pick.hotel.miles} mi from the interview`}
+              </p>
+            </div>
+            <HotelPickControls stayKey={stay.key} booked={pick.status === "booked"} />
+          </CardContent>
+        </Card>
+      )}
+
+      <SeasonMap points={points} height={320} />
+
+      <Card className="gap-0 py-0">
+        <CardHeader className="py-4">
+          <CardTitle className="font-medium">{hotels.length} hotels</CardTitle>
+          <CardDescription>Closest good-value options first. Book on the hotel&apos;s site to earn points.</CardDescription>
+          {result && (
+            <CardAction>
+              <a href={result.searchUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline">
+                Google Hotels <ExternalLink className="size-3" aria-hidden />
+              </a>
+            </CardAction>
+          )}
+        </CardHeader>
+        {result?.sample && <p className="border-t bg-status-warning px-6 py-2 text-sm text-status-warning-foreground">Sample hotels for trying the app. Add a SerpApi key for real Google Hotels results.</p>}
+        {!result && <p className="border-t px-6 py-4 text-sm text-muted-foreground">The hotel search didn&apos;t answer. Try again in a minute, or use Google Hotels.</p>}
+        <ul>
+          {hotels.map((h) => (
+            <li key={h.id} className="flex flex-wrap items-center gap-4 border-t px-6 py-3.5">
+              {h.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={h.image} alt="" className="size-14 rounded-xl object-cover" />
+              ) : (
+                <span className="size-14 rounded-xl bg-muted" aria-hidden />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">
+                  {h.link ? (
+                    <a href={h.link} target="_blank" rel="noreferrer" className="hover:underline">
+                      {h.name}
+                    </a>
+                  ) : (
+                    h.name
+                  )}
+                </p>
+                <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                  {h.miles != null && <span>{h.miles} mi away</span>}
+                  {h.stars != null && <span>{h.stars}-star</span>}
+                  {h.rating != null && (
+                    <span className="inline-flex items-center gap-0.5">
+                      <Star className="size-3.5" aria-hidden /> {h.rating.toFixed(1)}
+                      {h.reviews != null && ` (${h.reviews.toLocaleString()})`}
+                    </span>
+                  )}
+                  {h.amenities.slice(0, 3).map((a) => (
+                    <span key={a}>· {a}</span>
+                  ))}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-xl font-light tabular-nums">{h.nightly != null ? money(h.nightly) : "—"}</p>
+                <p className="text-xs text-muted-foreground">{h.total != null ? `${money(h.total)} total` : "per night"}</p>
+              </div>
+              <PickHotelButton stay={stayRef} hotel={h} current={pick?.hotel.id === h.id} />
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}

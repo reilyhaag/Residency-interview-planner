@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
+import { rankHotels, searchHotels } from "@/lib/hotels";
 import { searchFlights } from "@/lib/flights";
 import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps";
 import { airportByCode } from "@/lib/geo";
@@ -116,6 +117,24 @@ export const serverTools = [
         window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
         offers: ranked.map(({ score: _s, ...o }) => o),
       };
+    },
+  }),
+  tool({
+    name: "search_hotels",
+    description:
+      "Hotel nights the trips need (stay key, check-in/out, nights) and hotels near the interview for one of them: price per night and total, distance in miles, stars, rating. Pass stay_key from a previous call, or omit it to list the stays. Pass a hotel to propose_hotel exactly as returned.",
+    schema: z.object({ stay_key: z.string().optional() }),
+    run: async ({ stay_key }, user) => {
+      const s = await getSeasonPlan(user.userId);
+      const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
+      if (!stay_key)
+        return s.stays.map((x) => ({ key: x.key, interview: labels.get(x.interviewId), checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: s.hotelPicks.get(x.key)?.hotel.name ?? null }));
+      const stay = s.stays.find((x) => x.key === stay_key);
+      if (!stay) return "No such stay. Call without stay_key to list them.";
+      const row = s.rows.find((r) => r.interview.id === stay.interviewId)!;
+      const place = row.interview.address || [row.program.hospital ?? row.program.name, row.program.city, row.program.state].filter(Boolean).join(", ");
+      const result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut });
+      return { stay: { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, nights: stay.nights, near: place }, sample: result.sample, hotels: rankHotels(result.hotels).slice(0, 8) };
     },
   }),
   tool({

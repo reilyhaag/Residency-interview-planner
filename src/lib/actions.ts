@@ -6,7 +6,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/db";
-import { flightSelections, interviewEvents, interviews, invites, profiles, programs, users } from "@/db/schema";
+import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users } from "@/db/schema";
+import type { HotelOption } from "@/lib/hotel-types";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { isAdmin } from "@/lib/signup";
 import { matchProgram } from "@/lib/agenda";
@@ -483,4 +484,45 @@ export async function importAgendaRows(rows: { item: AgendaItem; programId: stri
   }
   refresh();
   return result;
+}
+
+// ---------- Hotels ----------
+const hotelSchema = z.object({
+  id: z.string(),
+  provider: z.enum(["google", "sample"]),
+  name: z.string(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  miles: z.number().nullable(),
+  nightly: z.number().nullable(),
+  total: z.number().nullable(),
+  stars: z.number().nullable(),
+  rating: z.number().nullable(),
+  reviews: z.number().nullable(),
+  link: z.string().nullable(),
+  image: z.string().nullable(),
+  amenities: z.array(z.string()),
+});
+
+export async function pickHotel(stay: { key: string; checkIn: string; checkOut: string }, hotel: HotelOption) {
+  const user = await requireUser();
+  if (!DATE.test(stay.checkIn) || !DATE.test(stay.checkOut)) throw new Error("Bad dates");
+  const h = hotelSchema.parse(hotel) as HotelOption;
+  await db
+    .insert(hotelSelections)
+    .values({ userId: user.id, stayKey: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, hotel: h })
+    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", updatedAt: new Date() } });
+  refresh();
+}
+
+export async function setHotelStatus(stayKey: string, status: "tentative" | "booked") {
+  const user = await requireUser();
+  await db.update(hotelSelections).set({ status, updatedAt: new Date() }).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
+  refresh();
+}
+
+export async function clearHotel(stayKey: string) {
+  const user = await requireUser();
+  await db.delete(hotelSelections).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
+  refresh();
 }

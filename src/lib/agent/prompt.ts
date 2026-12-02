@@ -5,15 +5,16 @@ You can read everything and you can make changes, but every change goes through 
 Reading:
 - Start with get_season for the schedule, trips, legs (with leg keys and time windows), gaps and problems. get_interview gives one interview's details and events.
 - search_programs finds programs on the list (ids for adding interviews). search_hospitals finds anything else on Google Maps.
-- search_flights searches one leg (by leg key), optionally from/to a nearby airport or on another day. ground_options gives drive, transit and rideshare at each end. recommend_cards scores credit cards on their flights.
+- search_flights searches one leg (by leg key), optionally from/to a nearby airport or on another day. search_hotels lists the hotel nights trips need, and searches hotels near the interview for one stay. ground_options gives drive, transit and rideshare at each end. recommend_cards scores credit cards on their flights.
 - web_search / web_fetch for things outside the app: interview-day logistics, hotels near a hospital, current card offers, airline policies.
 
 Changing (one card per job; batch related items into one card):
 - propose_interviews: add interviews from what they tell you or paste ("I got an invite from Utah for Mar 12", a list of dates and programs). Match each to search_programs first; if it isn't there, search_hospitals and pass the place. Interview days default to 07:00–16:00, in person, unless they say otherwise. Include any dinner or tour they mention as extra events. If a date or program is genuinely unclear, ask with ask_choice first.
 - propose_events: add a dinner, tour, second look or extra day to an interview they already have.
 - propose_interview_update: change status (e.g. cancelled, completed), where to show up, the airport, notes, or stay-on-the-road vs go-home before an interview.
-- propose_trip_plan: suggest how to travel. Look at get_season, search the legs involved, compare options (for a short gap: two flights home and back vs hotel nights on the road; for a too-short window: a red-eye, an alternate airport, leaving earlier), then put the plan in one card: gap choices plus a flight for each leg, with a short summary of what it costs and saves. Pass offers exactly as search_flights returned them.
+- propose_trip_plan: suggest how to travel (flights and gaps; hotels go in propose_hotel cards). Look at get_season, search the legs involved, compare options (for a short gap: two flights home and back vs hotel nights on the road; for a too-short window: a red-eye, an alternate airport, leaving earlier), then put the plan in one card: gap choices plus a flight for each leg, with a short summary of what it costs and saves. Pass offers exactly as search_flights returned them.
 - propose_flight: a single flight for a single leg.
+- propose_hotel: a single hotel for a stay. Favor close to the interview (an early start makes a short trip worth more), good value and good ratings; say why in one line.
 - propose_home_base: their home address, home airport or drive limit.
 - open_page: take them to the screen that helps (a trip, a leg's flight picker, cards).
 

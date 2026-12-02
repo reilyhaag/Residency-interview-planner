@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { Car, Plane, TriangleAlert } from "lucide-react";
+import { BedDouble, Car, Plane, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { estimatedFare, getSeasonPlan, shortName } from "@/lib/data";
+import { estimatedFare, getSeasonPlan, shortName, stayCost } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
 import { windowTooShort } from "@/lib/itinerary";
@@ -48,7 +48,8 @@ export default async function TripsPage() {
         const first = t.stops[0];
         const gap = gapBefore.get(first.interviewId);
         const fl = t.legs.filter((l) => l.mode === "fly");
-        const cost = fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
+        const stays = s.stays.filter((x) => x.tripIndex === t.index);
+        const cost = fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0) + stays.reduce((n, x) => n + stayCost(s, x), 0);
         return (
           <section key={t.index} id={`trip-${t.index + 1}`} className="scroll-mt-6 space-y-2">
             {gap && gap.freeDays > 0 && (
@@ -70,7 +71,7 @@ export default async function TripsPage() {
                   <span className="text-muted-foreground">Trip {t.index + 1} · </span>
                   {fmtRange(t.start, t.end)} · {t.stops.map((x) => labels.get(x.interviewId)).join(" → ")}
                 </CardTitle>
-                <CardAction className="text-sm text-muted-foreground">{fl.length ? `~${money(cost)}` : "No flights"}</CardAction>
+                <CardAction className="text-sm text-muted-foreground">{cost ? `~${money(cost)} flights + hotels` : "No flights"}</CardAction>
               </CardHeader>
               <ol>
                 {t.legs.map((l) => {
@@ -126,6 +127,29 @@ export default async function TripsPage() {
                           </span>
                         </p>
                       )}
+                      {stop &&
+                        stays
+                          .filter((x) => x.interviewId === stop.interviewId)
+                          .map((x) => {
+                            const hp = s.hotelPicks.get(x.key);
+                            return (
+                              <div key={x.key} className="mt-2 ml-11 flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2 text-sm">
+                                <BedDouble className="size-4 text-muted-foreground" aria-hidden />
+                                <span className="min-w-0 flex-1">
+                                  {hp ? <span className="font-medium">{hp.hotel.name}</span> : <span className="font-medium">Hotel</span>}
+                                  <span className="text-muted-foreground">
+                                    {" "}
+                                    · {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)} · {x.nights} night{x.nights > 1 ? "s" : ""}
+                                    {hp?.hotel.nightly != null && ` · ${money(hp.hotel.nightly)}/night`}
+                                  </span>
+                                </span>
+                                {hp && <Badge variant={hp.status === "booked" ? "success" : "info"}>{hp.status === "booked" ? "Booked" : "Picked"}</Badge>}
+                                <Link href={`/trips/stay?key=${encodeURIComponent(x.key)}`} className={buttonVariants({ variant: hp ? "outline" : "default", size: "sm", className: "rounded-full" })}>
+                                  {hp ? "Change" : "Pick a hotel"}
+                                </Link>
+                              </div>
+                            );
+                          })}
                     </li>
                   );
                 })}

@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { estimatedFare, getSeasonPlan, shortName } from "@/lib/data";
+import { estimatedFare, getSeasonPlan, shortName, stayCost } from "@/lib/data";
 import { findIssues } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtLong, fmtRange, money } from "@/lib/format";
@@ -165,7 +165,7 @@ export default async function OverviewPage() {
                 <th className="px-2 py-2.5 font-medium">Interviews</th>
                 <th className="px-2 py-2.5 font-medium">Route</th>
                 <th className="px-2 py-2.5 font-medium">Flights</th>
-                <th className="px-2 py-2.5 font-medium">Est. cost</th>
+                <th className="px-2 py-2.5 font-medium">Flights + hotels</th>
                 <th className="px-5 py-2.5 font-medium">Status</th>
               </tr>
             </thead>
@@ -173,7 +173,9 @@ export default async function OverviewPage() {
               {s.plan.trips.map((t) => {
                 const fl = t.legs.filter((l) => l.mode === "fly");
                 const done = fl.filter((l) => s.picks.has(l.key)).length;
-                const cost = fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
+                const cost =
+                  fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0) +
+                  s.stays.filter((x) => x.tripIndex === t.index).reduce((n, x) => n + stayCost(s, x), 0);
                 const tight = t.legs.some(windowTooShort);
                 return (
                   <tr key={t.index} className="border-t hover:bg-muted/50">
@@ -189,7 +191,7 @@ export default async function OverviewPage() {
                     <td className="px-2 py-3 tabular-nums">
                       {done} / {fl.length}
                     </td>
-                    <td className="px-2 py-3 tabular-nums">{fl.length ? `${done === fl.length ? "" : "~"}${money(cost)}` : "—"}</td>
+                    <td className="px-2 py-3 tabular-nums">{cost ? `~${money(cost)}` : "—"}</td>
                     <td className="px-5 py-3">
                       {tight ? (
                         <Badge variant="warning">

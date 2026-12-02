@@ -1,11 +1,12 @@
 import "server-only";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { flightSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
+import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode } from "@/lib/geo";
 import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
 import type { SeasonFlight } from "@/lib/cards/recommend";
 import { airportsTouched } from "@/lib/flights/types";
+import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
 
 export type Profile = typeof profiles.$inferSelect;
 
@@ -99,14 +100,17 @@ export type SeasonPlan = {
   plan: Plan;
   legs: Leg[];
   picks: Map<string, FlightSelection>;
+  stays: Stay[];
+  hotelPicks: Map<string, HotelSelection>;
   hasHome: boolean;
 };
 
 export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
-  const [profile, rows, picks] = await Promise.all([
+  const [profile, rows, picks, hotels] = await Promise.all([
     getProfile(userId),
     listInterviews(userId),
     db.select().from(flightSelections).where(eq(flightSelections.userId, userId)),
+    db.select().from(hotelSelections).where(eq(hotelSelections.userId, userId)),
   ]);
   const plan = planTrips(rows.map(toPlanner), homeOf(profile));
   return {
@@ -115,6 +119,8 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
     plan,
     legs: plan.trips.flatMap((t) => t.legs),
     picks: new Map(picks.map((p) => [p.legKey, p])),
+    stays: plan.trips.flatMap(staysFor),
+    hotelPicks: new Map(hotels.map((h) => [h.stayKey, h])),
     hasHome: !!airportByCode(profile.homeAirport),
   };
 }
@@ -171,4 +177,11 @@ export async function listPeople(): Promise<{ email: string; status: "member" | 
     ...members.filter((m) => m.email).map((m) => ({ email: m.email!, status: "member" as const, since: "" })),
     ...invited.filter((i) => !memberSet.has(i.email)).map((i) => ({ email: i.email, status: "invited" as const, since: `Invited ${fmt(i.createdAt)}` })),
   ];
+}
+
+/** Hotel cost for a stay: the picked hotel's total (or nightly x nights), else a typical rate. */
+export function stayCost(s: SeasonPlan, stay: Stay) {
+  const h = s.hotelPicks.get(stay.key)?.hotel;
+  if (h) return h.total ?? (h.nightly ?? DEFAULT_NIGHTLY) * stay.nights;
+  return DEFAULT_NIGHTLY * stay.nights;
 }

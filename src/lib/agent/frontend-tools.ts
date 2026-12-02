@@ -107,7 +107,32 @@ export const proposeHomeBaseSchema = z.object({
   maxDriveHours: z.number().optional(),
 });
 
+export const proposeHotelSchema = z.object({
+  stay: z.object({ key: z.string(), checkIn: z.string(), checkOut: z.string(), nights: z.number() }),
+  interviewLabel: z.string(),
+  why: z.string().optional(),
+  hotel: z
+    .object({
+      id: z.string(),
+      provider: z.enum(["google", "sample"]),
+      name: z.string(),
+      lat: z.number().nullable(),
+      lng: z.number().nullable(),
+      miles: z.number().nullable(),
+      nightly: z.number().nullable(),
+      total: z.number().nullable(),
+      stars: z.number().nullable(),
+      rating: z.number().nullable(),
+      reviews: z.number().nullable(),
+      link: z.string().nullable(),
+      image: z.string().nullable(),
+      amenities: z.array(z.string()),
+    })
+    .describe("Exactly as search_hotels returned it"),
+});
+
 export const FRONTEND_TOOLS = {
+  propose_hotel: "Show a card proposing one hotel for a stay (from search_hotels). They tap Pick or Not now. They book it themselves.",
   propose_interviews:
     "Show a card to add one or more interviews (each with its events). Use programId from search_programs, or place from search_hospitals for anything not on the list. They tap Add or Not now; nothing is saved otherwise.",
   propose_events: "Show a card to add events (dinner, tour, second look, extra day) to an existing interview. They tap Add or Not now.",

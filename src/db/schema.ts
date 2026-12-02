@@ -12,6 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { FlightOffer } from "@/lib/flights/types";
+import type { HotelOption } from "@/lib/hotel-types";
 
 const id = () =>
   text("id")
@@ -186,7 +187,25 @@ export const flightSelections = pgTable(
 );
 export type FlightSelection = typeof flightSelections.$inferSelect;
 
-// ---------- Invites: sign-up is invite-only after the first account ----------
+// ---------- Hotel picks: one per stay (interview + check-in date) ----------
+export const hotelSelections = pgTable(
+  "hotel_selections",
+  {
+    id: id(),
+    userId: userId(),
+    stayKey: text("stay_key").notNull(),
+    checkIn: text("check_in").notNull(),
+    checkOut: text("check_out").notNull(),
+    hotel: jsonb("hotel").$type<HotelOption>().notNull(),
+    status: text("status").notNull().default("tentative"), // tentative | booked
+    createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("hotel_selections_user_stay_idx").on(t.userId, t.stayKey)],
+);
+export type HotelSelection = typeof hotelSelections.$inferSelect;
+
+// ---------- Invites: sign-up is invite-only, run by admins ----------
 export const invites = pgTable("invites", {
   email: text("email").primaryKey(), // lower-cased
   invitedBy: text("invited_by").references(() => users.id, { onDelete: "set null" }),

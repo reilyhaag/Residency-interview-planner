@@ -17,11 +17,12 @@ import {
   proposeEventsSchema,
   proposeFlightSchema,
   proposeHomeBaseSchema,
+  proposeHotelSchema,
   proposeInterviewsSchema,
   proposeInterviewUpdateSchema,
   proposeTripPlanSchema,
 } from "@/lib/agent/frontend-tools";
-import { EventsCard, HomeBaseCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
+import { EventsCard, HomeBaseCard, HotelCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
 import { HELPER_ERROR_ACTION, HELPER_ERROR_TEXT, helperErrorCode, type HelperErrorCode } from "@/lib/agent/errors";
 import { IDLE_RESET_MS } from "@/lib/agent/transcript";
 import { pickFlight } from "@/lib/actions";
@@ -50,6 +51,7 @@ const STEP_LABEL: Record<string, string> = {
   search_programs: "Searched programs",
   search_flights: "Searched flights",
   search_hospitals: "Looked up a hospital",
+  search_hotels: "Searched hotels",
   ground_options: "Checked airport transfers",
   recommend_cards: "Compared cards",
   web_search: "Searched the web",
@@ -169,6 +171,7 @@ function useTools(close: () => void) {
   useHumanInTheLoop({ name: "propose_interview_update", description: FRONTEND_TOOLS.propose_interview_update, parameters: proposeInterviewUpdateSchema, render: (p) => <InterviewUpdateCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "propose_trip_plan", description: FRONTEND_TOOLS.propose_trip_plan, parameters: proposeTripPlanSchema, render: (p) => <TripPlanCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "propose_home_base", description: FRONTEND_TOOLS.propose_home_base, parameters: proposeHomeBaseSchema, render: (p) => <HomeBaseCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "propose_hotel", description: FRONTEND_TOOLS.propose_hotel, parameters: proposeHotelSchema, render: (p) => <HotelCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "ask_choice", description: FRONTEND_TOOLS.ask_choice, parameters: askChoiceSchema, render: (p) => <ChoiceCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useFrontendTool(
     {
