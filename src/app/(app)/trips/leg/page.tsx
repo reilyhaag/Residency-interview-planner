@@ -4,6 +4,8 @@ import { Bus, Car, CarTaxiFront, ExternalLink, Info } from "lucide-react";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { SeasonMap, type MapPoint, type MapRoute } from "@/components/map/SeasonMap";
+import { MapLegend } from "@/components/map/MapLegend";
 import { getSeasonPlan, shortName } from "@/lib/data";
 import { searchFlights } from "@/lib/flights";
 import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
@@ -95,6 +97,28 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
       : null,
   ]);
 
+  // Map: the interview(s) at each end, the two airports, the flight, and the drives to and from the airports.
+  const fromLoc = fromStop?.location ?? (leg.from.kind === "home" ? homeLoc : null);
+  const toLoc = toStop?.location ?? (leg.to.kind === "home" ? homeLoc : null);
+  const focusStop = toStop ?? fromStop;
+  const endPoint = (stop: Stop | undefined, loc: typeof fromLoc, id: string): MapPoint[] =>
+    !loc
+      ? []
+      : stop
+        ? [{ id, kind: "interview", focus: stop === focusStop, label: labels.get(stop.interviewId) ?? "Interview", sub: "Interview site", href: `/interviews/${stop.interviewId}`, ...loc }]
+        : [{ id, kind: "home", label: "Home base", ...loc }];
+  const mapPoints: MapPoint[] = [
+    ...endPoint(fromStop, fromLoc, "from"),
+    ...endPoint(toStop, toLoc, "to"),
+    { id: `ap-${origin.iata}`, kind: "airport", label: `${origin.iata} · ${origin.name}`, lat: origin.lat, lng: origin.lng },
+    { id: `ap-${dest.iata}`, kind: "airport", label: `${dest.iata} · ${dest.name}`, lat: dest.lat, lng: dest.lng },
+  ];
+  const mapRoutes: MapRoute[] = [
+    ...(fromLoc ? [{ from: fromLoc, to: origin, mode: "drive" as const }] : []),
+    { from: origin, to: dest, mode: "fly", highlight: true },
+    ...(toLoc ? [{ from: dest, to: toLoc, mode: "drive" as const }] : []),
+  ];
+
   const lounges = (Object.keys(LOUNGES) as LoungeNetwork[]).filter((n) => LOUNGES[n].includes(origin.iata));
   const airportChip = (a: { iata: string; km?: number }, which: "from" | "to", selected: boolean) => {
     const q = new URLSearchParams({ key: leg.key, ...(which === "from" ? { from: a.iata, to: dest.iata } : { from: origin.iata, to: a.iata }) });
@@ -113,7 +137,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   return (
     <div className="space-y-5">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href={`/trips#trip-${leg.tripIndex + 1}`}>Trip {leg.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
+        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href="/trips">Trips</Link> <span aria-hidden>/</span> <Link href={`/trips/${trip.stops[0].interviewId}`}>Trip {leg.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
         <span className="text-foreground">Flight</span>
       </nav>
       <div>
@@ -143,6 +167,18 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           </p>
         )}
       </section>
+
+      <div className="space-y-2">
+        <SeasonMap points={mapPoints} routes={mapRoutes} height={300} />
+        <MapLegend
+          items={[
+            ...(focusStop ? ([["focus", `${labels.get(focusStop.interviewId)} (interview)`]] as const) : []),
+            ...(fromStop && toStop ? ([["interview", `${labels.get(fromStop.interviewId)}`]] as const) : []),
+            ...(leg.from.kind === "home" || leg.to.kind === "home" ? ([["home", "Home base"]] as const) : []),
+            ["airport", `Airports (${origin.iata}, ${dest.iata})`],
+          ]}
+        />
+      </div>
 
       {pick && (
         <Card>

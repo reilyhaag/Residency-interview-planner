@@ -190,3 +190,13 @@
 @media (prefers-reduced-motion: reduce) {
   .helper-orb::before { animation: none !important; }
 }
+
+/* Interview-site name on maps: readable over tiles and routes. */
+.map-focus-label {
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
+}
+.leaflet-tooltip.map-focus-label {
+  font-weight: 600;
+  font-size: 13px;
+  color: #1c2433;
+}

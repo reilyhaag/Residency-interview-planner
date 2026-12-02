@@ -2,8 +2,9 @@ import "server-only";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
-import { airportByCode } from "@/lib/geo";
-import { inPersonEvents, planTrips, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
+import { airportByCode, type LatLng } from "@/lib/geo";
+import { geocode, hasGoogleMaps, roadKey, roadTrips, searchHospitals } from "@/lib/google/maps";
+import { inPersonEvents, planTrips, travelInterviews, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
 import type { SeasonFlight } from "@/lib/cards/recommend";
 import { airportsTouched } from "@/lib/flights/types";
 import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
@@ -114,7 +115,10 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
     db.select().from(flightSelections).where(eq(flightSelections.userId, userId)),
     db.select().from(hotelSelections).where(eq(hotelSelections.userId, userId)),
   ]);
-  const plan = planTrips(rows.map(toPlanner), homeOf(profile));
+  await resolveLocations(rows);
+  const planned = rows.map(toPlanner);
+  const home: Home = { ...homeOf(profile), road: await roadLookup(homeOf(profile), planned) };
+  const plan = planTrips(planned, home);
   return {
     profile,
     rows,
@@ -192,4 +196,98 @@ export function stayCost(s: SeasonPlan, stay: Stay) {
   const h = s.hotelPicks.get(stay.key)?.hotel;
   if (h) return h.total ?? (h.nightly ?? DEFAULT_NIGHTLY) * stay.nights;
   return DEFAULT_NIGHTLY * stay.nights;
+}
+
+export type CostSummary = {
+  airfare: number;
+  hotels: number;
+  total: number;
+  flights: number;
+  flightsPicked: number;
+  nights: number;
+  stays: number;
+  staysPicked: number;
+  /** True when anything is still an estimate (an unpicked flight or hotel). */
+  estimated: boolean;
+};
+
+/** Flights plus hotels, for the whole season or one trip. Picked flights and hotels at their price, the rest estimated. */
+export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
+  const legs = s.legs.filter((l) => l.mode === "fly" && (tripIndex == null || l.tripIndex === tripIndex));
+  const stays = s.stays.filter((x) => tripIndex == null || x.tripIndex === tripIndex);
+  const airfare = legs.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0);
+  const hotels = stays.reduce((n, x) => n + stayCost(s, x), 0);
+  const flightsPicked = legs.filter((l) => s.picks.has(l.key)).length;
+  const staysPicked = stays.filter((x) => s.hotelPicks.has(x.key)).length;
+  return {
+    airfare,
+    hotels,
+    total: airfare + hotels,
+    flights: legs.length,
+    flightsPicked,
+    nights: stays.reduce((n, x) => n + x.nights, 0),
+    stays: stays.length,
+    staysPicked,
+    estimated: flightsPicked < legs.length || staysPicked < stays.length,
+  };
+}
+
+// ---------- Exact locations and real drive times ----------
+
+/** Run `fn` over `items`, a few at a time (keeps Google calls polite). */
+async function eachLimited<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.min(n, queue.length) }, async () => {
+    while (queue.length) await fn(queue.shift()!).catch((e) => console.error("[locations]", e));
+  }));
+}
+
+/**
+ * Pins every interview to its real street address, so distances aren't city-to-city:
+ * an interview with an address but no coordinates is geocoded; a program with no address yet is looked up
+ * on Google Places (its hospital, in its city) and saved with the hospital's exact address and location.
+ * Each lookup is cached and saved, so it happens once. Updates `rows` in place.
+ */
+async function resolveLocations(rows: InterviewRow[]) {
+  if (!hasGoogleMaps()) return;
+  const live = rows.filter((r) => r.interview.status !== "cancelled");
+  await eachLimited(
+    live.filter((r) => r.interview.address && r.interview.lat == null),
+    4,
+    async (r) => {
+      const g = await geocode(r.interview.address!);
+      if (!g) return;
+      await db.update(interviews).set({ lat: g.lat, lng: g.lng }).where(eq(interviews.id, r.interview.id));
+      Object.assign(r.interview, { lat: g.lat, lng: g.lng });
+    },
+  );
+  const programsToFind = new Map(live.filter((r) => r.interview.lat == null && !r.program.address && r.program.state).map((r) => [r.program.id, r.program]));
+  await eachLimited([...programsToFind.values()], 4, async (p) => {
+    const hits = await searchHospitals([p.hospital ?? p.name, p.city, p.state].filter(Boolean).join(", "));
+    // Trust a hit only near where we expected the program (the same metro), so a same-named hospital elsewhere doesn't win.
+    const near = (h: { lat: number; lng: number }) => p.lat == null || p.lng == null || Math.hypot(h.lat - p.lat, (h.lng - p.lng) * 0.8) < 0.5;
+    const hit = hits.find(near);
+    if (!hit) return;
+    await db.update(programs).set({ address: hit.address, lat: hit.lat, lng: hit.lng }).where(eq(programs.id, p.id));
+    for (const r of rows) if (r.program.id === p.id) Object.assign(r.program, { address: hit.address, lat: hit.lat, lng: hit.lng });
+  });
+}
+
+/**
+ * Real road times (Google Routes) for every drive the planner might weigh: home to each interview and back, and
+ * between interviews on consecutive dates. Looked up ahead (cached 30 days) so the planner stays synchronous.
+ */
+async function roadLookup(home: Home, planned: PlannerInterview[]): Promise<Home["road"]> {
+  if (!hasGoogleMaps()) return undefined;
+  const homeLoc = home.lat != null && home.lng != null ? { lat: home.lat, lng: home.lng } : airportByCode(home.airport);
+  const locs = travelInterviews(planned)
+    .filter((i) => i.lat != null && i.lng != null)
+    .map((i) => ({ lat: i.lat!, lng: i.lng! }));
+  const pairs: [LatLng, LatLng][] = [];
+  if (homeLoc) for (const l of locs) pairs.push([homeLoc, l], [l, homeLoc]);
+  for (let i = 1; i < locs.length; i++) pairs.push([locs[i - 1], locs[i]]);
+  // Pairs over ~600 straight-line miles are flights either way: no need to ask for a road route.
+  const drivable = pairs.filter(([a, b]) => Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos((a.lat * Math.PI) / 180)) * 69 <= 600);
+  const found = await roadTrips(drivable).catch(() => new Map());
+  return (a, b) => found.get(roadKey(a, b)) ?? null;
 }

@@ -43,10 +43,10 @@ export default async function InterviewsPage() {
                 const lat = r.interview.lat ?? r.program.lat;
                 const virtual = r.events.length > 0 && r.events.every((e) => !e.inPerson);
                 return (
-                  <tr key={r.interview.id} className="border-t hover:bg-muted/50">
+                  <tr key={r.interview.id} className="relative cursor-pointer border-t hover:bg-muted/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
                     <td className="px-5 py-3 whitespace-nowrap">{first ? fmtDay(first.date) : "—"}</td>
                     <td className="px-2 py-3">
-                      <Link href={`/interviews/${r.interview.id}`} className="font-medium hover:underline">
+                      <Link href={`/interviews/${r.interview.id}`} className="font-medium hover:underline after:absolute after:inset-0 after:content-[''] focus-visible:outline-none">
                         {shortName(r.program)}
                       </Link>
                       <span className="block text-xs text-muted-foreground">{[r.program.city, r.program.state].filter(Boolean).join(", ") || "Location not set"}</span>

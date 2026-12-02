@@ -18,7 +18,10 @@ for (const p of programs) {
     values (${p.id}, ${p.name}, ${p.hospital}, ${p.city}, ${p.state}, ${p.lat}, ${p.lng}, ${p.type}, 'seed')
     on conflict (id) do update set
       name = excluded.name, hospital = excluded.hospital, city = excluded.city, state = excluded.state,
-      lat = excluded.lat, lng = excluded.lng, specialty = excluded.specialty
+      -- Once a program's exact address is resolved on Google (address set), keep that location.
+      lat = case when programs.address is null then excluded.lat else programs.lat end,
+      lng = case when programs.address is null then excluded.lng else programs.lng end,
+      specialty = excluded.specialty
     where programs.source = 'seed'`;
 }
 

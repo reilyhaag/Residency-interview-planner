@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
+import { costOf, estimatedFare, getInterview, getSeasonPlan, searchPrograms, seasonFlights, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
 import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { searchFlights } from "@/lib/flights";
@@ -35,8 +35,16 @@ export const serverTools = [
       return {
         fellowship: FELLOWSHIP_TYPES[s.profile.fellowshipType as FellowshipType] ?? s.profile.fellowshipType,
         home: { airport: s.profile.homeAirport, address: s.profile.homeAddress, maxDriveHours: s.profile.maxDriveHours },
+        cost: costOf(s),
         trips: s.plan.trips.map((t) => ({
           trip: t.index + 1,
+          cost: costOf(s, t.index),
+          hotelStays: s.stays
+            .filter((x) => x.tripIndex === t.index)
+            .map((x) => {
+              const h = s.hotelPicks.get(x.key);
+              return { key: x.key, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: h ? { name: h.hotel.name, total: h.hotel.total, nightly: h.hotel.nightly, status: h.status } : null };
+            }),
           interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, arriveBy: x.arriveBy, freeFrom: x.freeFrom })),
           legs: t.legs.map((l) => {
             const pick = s.picks.get(l.key);

@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { apiCache } from "@/db/schema";
 import { distanceKm, kmToMiles, type LatLng } from "@/lib/geo";
@@ -151,6 +151,45 @@ export async function groundOptions(from: LatLng, to: LatLng, when?: { depart?: 
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export type RoadTrip = { hours: number; miles: number };
+export const roadKey = (a: LatLng, b: LatLng) => `${a.lat.toFixed(4)},${a.lng.toFixed(4)}>${b.lat.toFixed(4)},${b.lng.toFixed(4)}`;
+
+/** Road trips for many pairs: one cache read for all of them, then the Routes API only for ones not seen in 30 days. */
+export async function roadTrips(pairs: [LatLng, LatLng][]): Promise<Map<string, RoadTrip>> {
+  const out = new Map<string, RoadTrip>();
+  if (!KEY() || !pairs.length) return out;
+  const keys = [...new Set(pairs.map(([a, b]) => roadKey(a, b)))];
+  const hits = await db.select().from(apiCache).where(inArray(apiCache.key, keys.map((k) => `road:${k}`)));
+  const fresh = new Set<string>();
+  for (const h of hits) {
+    if (Date.now() - h.fetchedAt.getTime() >= 30 * 86_400_000) continue;
+    const k = h.key.slice(5);
+    fresh.add(k);
+    if (h.data) out.set(k, h.data as RoadTrip);
+  }
+  const missing = pairs.filter(([a, b]) => !fresh.has(roadKey(a, b)));
+  const queue = [...missing];
+  await Promise.all(
+    Array.from({ length: Math.min(6, queue.length) }, async () => {
+      while (queue.length) {
+        const [a, b] = queue.shift()!;
+        const r = await roadTrip(a, b).catch(() => null);
+        if (r) out.set(roadKey(a, b), r);
+      }
+    }),
+  );
+  return out;
+}
+
+/** Door-to-door driving between two exact places (Routes API, typical traffic). null without a key or route. */
+export async function roadTrip(from: LatLng, to: LatLng): Promise<RoadTrip | null> {
+  if (!KEY()) return null;
+  return cached(`road:${roadKey(from, to)}`, 30 * 86_400_000, async () => {
+    const r = await computeRoute(from, to, "DRIVE").catch(() => undefined);
+    return r?.duration && r.distanceMeters ? { hours: round1(secs(r.duration) / 60), miles: Math.round(r.distanceMeters / 1609.34) } : null;
+  });
+}
 
 // ---------- Geocoding ----------
 export async function geocode(address: string): Promise<(LatLng & { formatted: string }) | null> {

@@ -69,7 +69,7 @@ export function findIssues(plan: Plan, labels: Map<string, string>): Issue[] {
       kind: "gap",
       title: `${labels.get(prev.interviewId) ?? prev.programName} → ${labels.get(next.interviewId) ?? next.programName}`,
       detail: `${g.freeDays} free day${g.freeDays > 1 ? "s" : ""} between, so you'd fly home and back. Staying out may cost less than two extra flights.`,
-      href: trip ? `/trips#trip-${trip.index + 1}` : "/trips",
+      href: trip ? `/trips/${trip.stops[0].interviewId}` : "/trips",
       interviewId: g.interviewId,
     });
   }

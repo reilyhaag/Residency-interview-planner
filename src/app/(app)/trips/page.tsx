@@ -1,16 +1,13 @@
 import Link from "next/link";
-import { BedDouble, Car, Plane, TriangleAlert } from "lucide-react";
+import { Car } from "lucide-react";
 import { requireUser } from "@/auth";
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { estimatedFare, getSeasonPlan, shortName, stayCost } from "@/lib/data";
+import { getSeasonPlan, shortName } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
-import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
-import { windowTooShort } from "@/lib/itinerary";
-import { formatDuration } from "@/lib/flights/types";
+import { fmtHours, fmtRange } from "@/lib/format";
 import { GapButton } from "./GapButton";
+import { TripCard } from "./TripCard";
 
 export default async function TripsPage() {
   const user = await requireUser();
@@ -47,9 +44,6 @@ export default async function TripsPage() {
       {s.plan.trips.map((t) => {
         const first = t.stops[0];
         const gap = gapBefore.get(first.interviewId);
-        const fl = t.legs.filter((l) => l.mode === "fly");
-        const stays = s.stays.filter((x) => x.tripIndex === t.index);
-        const cost = fl.reduce((n, l) => n + (s.picks.get(l.key)?.offer.price ?? estimatedFare(l)), 0) + stays.reduce((n, x) => n + stayCost(s, x), 0);
         return (
           <section key={t.index} id={`trip-${t.index + 1}`} className="scroll-mt-6 space-y-2">
             {gap && gap.freeDays > 0 && (
@@ -65,96 +59,7 @@ export default async function TripsPage() {
                 )}
               </div>
             )}
-            <Card className="gap-0 py-0">
-              <CardHeader className="py-4">
-                <CardTitle className="font-medium">
-                  <span className="text-muted-foreground">Trip {t.index + 1} · </span>
-                  {fmtRange(t.start, t.end)} · {t.stops.map((x) => labels.get(x.interviewId)).join(" → ")}
-                </CardTitle>
-                <CardAction className="text-sm text-muted-foreground">{cost ? `~${money(cost)} flights + hotels` : "No flights"}</CardAction>
-              </CardHeader>
-              <ol>
-                {t.legs.map((l) => {
-                  const pick = s.picks.get(l.key);
-                  const tight = windowTooShort(l);
-                  const to = l.to.kind === "stop" ? labels.get(l.to.interviewId) : "Home";
-                  const from = l.from.kind === "stop" ? labels.get(l.from.interviewId) : "Home";
-                  // After each arrival leg, the interview's own day.
-                  const stop = l.to.kind === "stop" ? t.stops.find((x) => x.interviewId === (l.to as { interviewId: string }).interviewId) : null;
-                  return (
-                    <li key={l.key} className="border-t px-6 py-3.5">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="flex size-8 items-center justify-center rounded-full bg-muted">
-                          {l.mode === "fly" ? <Plane className="size-4" aria-hidden /> : <Car className="size-4" aria-hidden />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium">
-                            {l.mode === "fly" ? `${l.fromAirport ?? "?"} → ${l.toAirport ?? "?"}` : `Drive ${from} → ${to}`}
-                            <span className="font-normal text-muted-foreground">
-                              {" "}
-                              · {fmtDay(l.date)} · leave after {fmtTime(l.earliestDepart)}, arrive by {fmtTime(l.latestArrive)}
-                            </span>
-                          </p>
-                          {pick ? (
-                            <p className="text-sm text-muted-foreground">
-                              {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtTime(pick.offer.departLocal)} – {fmtTime(pick.offer.arriveLocal)} ·{" "}
-                              {pick.offer.stops ? `${pick.offer.stops} stop` : "nonstop"} · {formatDuration(pick.offer.durationMin)}
-                            </p>
-                          ) : l.mode === "drive" && l.driveHours != null ? (
-                            <p className="text-sm text-muted-foreground">About {fmtHours(l.driveHours)}</p>
-                          ) : null}
-                        </div>
-                        {tight && (
-                          <Badge variant="warning">
-                            <TriangleAlert aria-hidden /> Window too short
-                          </Badge>
-                        )}
-                        {pick && <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Picked"}</Badge>}
-                        {pick && <span className="text-lg font-light tabular-nums">{money(pick.offer.price)}</span>}
-                        {l.mode === "fly" && l.fromAirport && l.toAirport && (
-                          <Link href={`/trips/leg?key=${encodeURIComponent(l.key)}`} className={buttonVariants({ variant: pick ? "outline" : "default", size: "sm", className: "rounded-full" })}>
-                            {pick ? "Change" : "Pick a flight"}
-                          </Link>
-                        )}
-                      </div>
-                      {stop && (
-                        <p className="mt-2 ml-11 rounded-xl bg-muted px-3 py-2 text-sm">
-                          <Link href={`/interviews/${stop.interviewId}`} className="font-medium hover:underline">
-                            {labels.get(stop.interviewId)}
-                          </Link>{" "}
-                          <span className="text-muted-foreground">
-                            · {fmtRange(stop.firstDate, stop.lastDate)} · free from {fmtTime(stop.freeFrom)}
-                          </span>
-                        </p>
-                      )}
-                      {stop &&
-                        stays
-                          .filter((x) => x.interviewId === stop.interviewId)
-                          .map((x) => {
-                            const hp = s.hotelPicks.get(x.key);
-                            return (
-                              <div key={x.key} className="mt-2 ml-11 flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2 text-sm">
-                                <BedDouble className="size-4 text-muted-foreground" aria-hidden />
-                                <span className="min-w-0 flex-1">
-                                  {hp ? <span className="font-medium">{hp.hotel.name}</span> : <span className="font-medium">Hotel</span>}
-                                  <span className="text-muted-foreground">
-                                    {" "}
-                                    · {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)} · {x.nights} night{x.nights > 1 ? "s" : ""}
-                                    {hp?.hotel.nightly != null && ` · ${money(hp.hotel.nightly)}/night`}
-                                  </span>
-                                </span>
-                                {hp && <Badge variant={hp.status === "booked" ? "success" : "info"}>{hp.status === "booked" ? "Booked" : "Picked"}</Badge>}
-                                <Link href={`/trips/stay?key=${encodeURIComponent(x.key)}`} className={buttonVariants({ variant: hp ? "outline" : "default", size: "sm", className: "rounded-full" })}>
-                                  {hp ? "Change" : "Pick a hotel"}
-                                </Link>
-                              </div>
-                            );
-                          })}
-                    </li>
-                  );
-                })}
-              </ol>
-            </Card>
+            <TripCard s={s} trip={t} labels={labels} />
           </section>
         );
       })}
