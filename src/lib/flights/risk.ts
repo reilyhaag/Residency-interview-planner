@@ -19,12 +19,31 @@ export type CarrierStats = {
   onTimePct: number;
 };
 
-export const CARRIER_STATS_PERIOD = "per-airline figures not added yet";
-export const CARRIER_STATS_SOURCE = "industry-wide estimates";
+export const CARRIER_STATS_PERIOD = "mostly full-year 2025, Spirit and Frontier from 2026";
+export const CARRIER_STATS_SOURCE = "US DOT Air Travel Consumer Report figures as reported in the travel press";
 
-export const INDUSTRY: CarrierStats = { cancelPct: 1.4, bumpsPer10k: 0.3, onTimePct: 78 };
+/**
+ * Taken from press summaries of the DOT reports (the DOT and BTS sites weren't reachable to check directly), so
+ * treat them as approximate. Where sources disagreed or nothing was found, the industry figure is used. Reviewed 2026-12.
+ */
+export const INDUSTRY: CarrierStats = { cancelPct: 1.5, bumpsPer10k: 0.28, onTimePct: 76.4 };
 
-export const CARRIER_STATS: Record<string, CarrierStats> = {};
+export const CARRIER_STATS: Record<string, CarrierStats> = {
+  // American and its regionals do most of the bumping (about 60% of 2025's total). Reportedly stopped
+  // involuntary bumping from Sep 30, 2026; unconfirmed, so the 2025 rate stays.
+  AA: { cancelPct: 2.2, bumpsPer10k: 0.72, onTimePct: 73.5 },
+  DL: { cancelPct: INDUSTRY.cancelPct, bumpsPer10k: 0, onTimePct: 79.2 },
+  UA: { cancelPct: INDUSTRY.cancelPct, bumpsPer10k: 0.02, onTimePct: 76.9 },
+  WN: { cancelPct: 0.84, bumpsPer10k: 0.01, onTimePct: 77.8 },
+  AS: { cancelPct: 1.24, bumpsPer10k: 0.08, onTimePct: 77.2 },
+  B6: { cancelPct: 3.3, bumpsPer10k: INDUSTRY.bumpsPer10k, onTimePct: 72.3 },
+  // Spirit's first half of 2026 was far worse than 2025.
+  NK: { cancelPct: 7.47, bumpsPer10k: 0.2, onTimePct: 59.8 },
+  // Frontier bumps the most by far: about 2.5 per 10,000 in 2025, about 2.7 in Q3 2026.
+  F9: { cancelPct: 1.99, bumpsPer10k: 2.51, onTimePct: 70.7 },
+  HA: { cancelPct: INDUSTRY.cancelPct, bumpsPer10k: 0.04, onTimePct: 82 },
+  G4: { cancelPct: 0.5, bumpsPer10k: 0, onTimePct: 75.8 },
+};
 
 /** Regional jets and turboprops: flown by regional partners, the first flights cut when weather or crews run short. */
 const REGIONAL = /\b(CRJ|Canadair|ERJ|Embraer (RJ)?1[34]5|Embraer 1[67]5|E1[4-7]\d|Q400|Dash 8|De Havilland|ATR)\b/i;
@@ -32,11 +51,13 @@ export const isRegional = (aircraft?: string) => !!aircraft && REGIONAL.test(air
 
 /** Chance of missing a domestic connection by how long it is (minutes). */
 export function misconnectChance(layoverMin: number) {
-  if (layoverMin < 45) return 0.12;
-  if (layoverMin < 60) return 0.07;
-  if (layoverMin < 90) return 0.04;
-  if (layoverMin < 120) return 0.025;
-  return 0.015;
+  // No official misconnect data exists. An analysis of BTS arrival delays (Sep 2023 – Aug 2026, 30 hubs) found about
+  // 17% of 45-minute and 8% of 90-minute connections missed, an upper bound (airlines hold some flights).
+  if (layoverMin < 45) return 0.2;
+  if (layoverMin < 60) return 0.13;
+  if (layoverMin < 90) return 0.07;
+  if (layoverMin < 120) return 0.04;
+  return 0.025;
 }
 
 /** Chance a delay alone makes them late, given the minutes to spare between landing and when they must arrive. */
@@ -52,7 +73,7 @@ export function lateChance(slackMin: number, onTimePct: number) {
 }
 
 const minutes = (a: string, b: string) => (Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 60000;
-const statsFor = (carrier: string) => CARRIER_STATS[carrier] ?? INDUSTRY;
+export const statsFor = (carrier: string) => CARRIER_STATS[carrier] ?? INDUSTRY;
 
 export type OfferRisk = {
   /** Chance something goes wrong: a cancellation, a bump, or a missed connection. Percent. */
@@ -85,6 +106,9 @@ export function offerRisk(
     const cancel = (st.cancelPct / 100) * (isRegional(seg.aircraft) ? 1.6 : 1);
     ok *= (1 - cancel) * (1 - st.bumpsPer10k / 10_000);
   }
+  const own = statsFor(o.airline);
+  if (own.bumpsPer10k >= 1) reasons.push(`${o.airline} bumps far more passengers than other airlines (${own.bumpsPer10k} per 10,000)`);
+  if (own.cancelPct >= 3) reasons.push(`${o.airline} cancels about ${own.cancelPct}% of flights`);
   if (segs.some((x) => isRegional(x.aircraft))) reasons.push("Regional jet on part of the trip (these are cancelled more often)");
   for (let i = 0; i + 1 < segs.length; i++) {
     const lay = minutes(segs[i].arriveLocal, segs[i + 1].departLocal);
@@ -125,5 +149,5 @@ export const BUMP_TIPS = [
   "Check in as soon as check-in opens (24 hours out). Late check-ins are next in line.",
   "Fly the day before, or take an earlier flight than you need, so a cancellation leaves later ones to switch to.",
   "Avoid the last flight of the day and connections under an hour when the interview is the next morning.",
-  "If you're bumped involuntarily, the airline owes you cash compensation (up to $1,075 on domestic flights) and a seat on its next flight.",
+  "If you're bumped involuntarily, the airline owes you cash compensation (up to four times the one-way fare, to a cap set by the DOT) and a seat on its next flight.",
 ];
