@@ -9,7 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, interviewNames, pickHotel } from "@/lib/actions";
+import type { HotelOption } from "@/lib/hotel-types";
+import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, interviewNames, pickHotel, checkFlightOffers, checkHotelOffer } from "@/lib/actions";
 import { sendHelperFeedback } from "@/lib/feedback-actions";
 import type { confirmFeedbackSchema, proposeEventsSchema, proposeHomeBaseSchema, proposeHotelSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
 import { EVENT_LABEL, fmtDay, fmtTime, money } from "@/lib/format";
@@ -38,6 +39,24 @@ function useInterviewNames() {
 }
 const nameOf = (names: Record<string, string> | undefined, id: string | undefined) => (!id ? undefined : names ? (names[id] ?? null) : undefined);
 const titleName = (n: string | null | undefined) => (n === undefined ? "…" : n === null ? "an interview that isn't on your list" : n);
+
+/** The fares as the search returned them (see checkFlightOffers); undefined while checking. */
+export function useCheckedOffers(items: { legKey?: string; offer?: unknown }[]) {
+  const [checked, setChecked] = useState<Awaited<ReturnType<typeof checkFlightOffers>>>();
+  const sig = JSON.stringify(items.map((f) => [f.legKey, (f.offer as { id?: string } | undefined)?.id]));
+  useEffect(() => {
+    if (!items.length) return;
+    let live = true;
+    checkFlightOffers(items.map((f) => ({ legKey: f.legKey, offer: f.offer })))
+      .then((c) => live && setChecked(c))
+      .catch(() => live && setChecked(items.map(() => null)));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+  return checked;
+}
 
 /** Shared frame: title, body, Apply / Not now. Typing in the chat while it waits answers it instead. */
 function Proposal({
@@ -209,11 +228,14 @@ export function InterviewUpdateCard(p: CardProps<z.infer<typeof proposeInterview
 export function TripPlanCard(p: CardProps<z.infer<typeof proposeTripPlanSchema>>) {
   const a = p.args;
   const flights = a.flights ?? [];
-  const total = flights.reduce((n, f) => n + (f.offer?.price ?? 0), 0);
+  const checked = useCheckedOffers(p.status === "inProgress" ? [] : flights);
+  // Only real fares count: what the search returned, and nothing for legs whose booked flight stays.
+  const total = checked ? checked.reduce((n, c) => n + (c && !c.booked ? c.offer.price : 0), 0) : 0;
+  const allReal = !!checked && checked.length === flights.length && checked.every((c) => !!c);
   const names = useInterviewNames();
   const gapsOk = !names || (a.gaps ?? []).every((g) => !!names[g.interviewId]);
   return (
-    <Proposal {...p} title={a.title ?? "Trip plan"} ready={!!names && gapsOk} apply={() => agentApplyTripPlan({ gaps: a.gaps?.map((g) => ({ interviewId: g.interviewId, stay: g.stay })), flights })}>
+    <Proposal {...p} title={a.title ?? "Trip plan"} ready={!!names && gapsOk && (flights.length === 0 || allReal)} apply={() => agentApplyTripPlan({ gaps: a.gaps?.map((g) => ({ interviewId: g.interviewId, stay: g.stay })), flights })}>
       {a.summary && <p>{a.summary}</p>}
       {!!a.gaps?.length && (
         <ul className="space-y-0.5">
@@ -226,22 +248,29 @@ export function TripPlanCard(p: CardProps<z.infer<typeof proposeTripPlanSchema>>
       )}
       {flights.length > 0 && (
         <ul className="space-y-1">
-          {flights.map((f) =>
-            f.offer?.segments?.length ? (
-              <li key={f.legKey} className="flex flex-wrap justify-between gap-2">
+          {flights.map((f, i) => {
+            const c = checked?.[i];
+            if (!checked) return <li key={f.legKey ?? i} className="text-muted-foreground">Checking the fare…</li>;
+            if (!c) return <li key={f.legKey ?? i} className="text-destructive">A flight that isn&apos;t from a search, so it can&apos;t be saved. Ask for it to be searched again.</li>;
+            const o = c.offer;
+            return (
+              <li key={f.legKey ?? i} className="flex flex-wrap justify-between gap-2">
                 <span>
-                  {f.offer.from} → {f.offer.to} · {fmtDay(f.offer.departLocal)} {fmtTime(f.offer.departLocal)}–{fmtTime(f.offer.arriveLocal)}
-                  {f.offer.arriveLocal.slice(0, 10) !== f.offer.departLocal.slice(0, 10) && ` ${fmtDay(f.offer.arriveLocal)}`}
-                  <span className="text-muted-foreground"> · {f.offer.airlineName} {f.offer.segments.map((s) => s.flightNumber).join("+")}</span>
+                  {o.from} → {o.to} · {fmtDay(o.departLocal)} {fmtTime(o.departLocal)}–{fmtTime(o.arriveLocal)}
+                  {o.arriveLocal.slice(0, 10) !== o.departLocal.slice(0, 10) && ` ${fmtDay(o.arriveLocal)}`}
+                  <span className="text-muted-foreground"> · {o.airlineName} {o.segments.map((s) => s.flightNumber).join("+")}</span>
+                  {o.provider === "sample" && <span className="text-status-warning-foreground"> · sample fare</span>}
                 </span>
-                <span>{money(f.offer.price)}</span>
+                {c.booked ? <span className="text-muted-foreground">You&apos;ve booked this leg: kept</span> : <span>{money(o.price)}</span>}
               </li>
-            ) : null,
+            );
+          })}
+          {checked && (
+            <li className="flex justify-between border-t pt-1 font-medium">
+              <span>Flights</span>
+              <span>{money(total)}</span>
+            </li>
           )}
-          <li className="flex justify-between border-t pt-1 font-medium">
-            <span>Flights</span>
-            <span>{money(total)}</span>
-          </li>
         </ul>
       )}
       {flights.some((f) => f.offer?.provider === "sample") && <p className="text-xs text-status-warning-foreground">Includes sample fares</p>}
@@ -262,22 +291,38 @@ export function HomeBaseCard(p: CardProps<z.infer<typeof proposeHomeBaseSchema>>
 
 export function HotelCard(p: CardProps<z.infer<typeof proposeHotelSchema>>) {
   const a = p.args;
-  const h = a.hotel;
   const name = nameOf(useInterviewNames(), a.stay?.key?.split("@")[0]);
+  // Prices and details as the hotel search returned them, not as the helper wrote them.
+  const [real, setReal] = useState<HotelOption | null>();
+  const sig = `${a.stay?.key}|${(a.hotel as { id?: string } | undefined)?.id}`;
+  useEffect(() => {
+    if (p.status === "inProgress" || !a.stay?.key || !a.hotel) return;
+    let live = true;
+    checkHotelOffer({ key: a.stay.key }, a.hotel)
+      .then((r) => live && setReal(r))
+      .catch(() => live && setReal(null));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, p.status]);
+  const h = real ?? (real === null ? undefined : a.hotel);
   return (
-    <Proposal {...p} title={`Hotel for ${titleName(name)}`} applyLabel="Pick" ready={!!(a.stay && h?.name && name)} apply={() => pickHotel(a.stay!, h as never)}>
+    <Proposal {...p} title={`Hotel for ${titleName(name)}`} applyLabel="Pick" ready={!!(a.stay && real && name)} apply={() => pickHotel(a.stay!, real as never)}>
+      {real === null && <p className="text-destructive">This hotel isn&apos;t from a search for these dates, so it can&apos;t be saved. Ask for it to be searched again.</p>}
       {h?.name && <p className="font-medium">{h.name}</p>}
       {a.stay && (
         <p className="text-muted-foreground">
           {fmtDay(a.stay.checkIn)} → {fmtDay(a.stay.checkOut)} · {a.stay.nights} night{a.stay.nights > 1 ? "s" : ""}
         </p>
       )}
-      {h && (
+      {h && real === undefined && <p className="text-muted-foreground">Checking the rate…</p>}
+      {real && (
         <p>
-          {h.nightly != null && `${money(h.nightly)}/night`}
-          {h.total != null && ` · ${money(h.total)} total`}
-          {h.miles != null && ` · ${h.miles} mi away`}
-          {h.rating != null && ` · ${h.rating.toFixed(1)}★`}
+          {real.nightly != null && `${money(real.nightly)}/night`}
+          {real.total != null && ` · ${money(real.total)} total`}
+          {real.miles != null && ` · ${real.miles} mi away`}
+          {real.rating != null && ` · ${real.rating.toFixed(1)}★`}
         </p>
       )}
       {a.why && <p>{a.why}</p>}

@@ -191,7 +191,7 @@ export default async function OverviewPage() {
                       {done} / {fl.length}
                     </td>
                     <td className="px-2 py-3 tabular-nums">
-                      {c.total ? `~${money(c.total)}` : "—"}
+                      {c.total ? `~${money(c.total)}${c.estimated ? " est." : ""}` : "—"}
                       {c.hotels > 0 && (
                         <span className="block text-xs text-muted-foreground">
                           {money(c.airfare)} air + {money(c.hotels)} hotels

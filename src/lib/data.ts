@@ -1,12 +1,12 @@
 import "server-only";
-import { and, asc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, inArray, like, or } from "drizzle-orm";
 import { db } from "@/db";
-import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
+import { apiCache, flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode, type LatLng } from "@/lib/geo";
 import { geocode, hasGoogleMaps, roadKey, roadTrips, searchHospitals } from "@/lib/google/maps";
-import { inPersonEvents, planTrips, travelInterviews, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
+import { inPersonEvents, pickProblem, planTrips, travelInterviews, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
 import { MAJOR_AIRLINES, type Prefs, type SeasonFlight } from "@/lib/cards/recommend";
-import { airportsTouched } from "@/lib/flights/types";
+import { airportsTouched, type FlightOffer } from "@/lib/flights/types";
 import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
 import { isAdmin } from "@/lib/signup";
 import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
@@ -108,6 +108,8 @@ export type SeasonPlan = {
   plan: Plan;
   legs: Leg[];
   picks: Map<string, FlightSelection>;
+  /** Unpicked legs: the cheapest fare from a recent real search that makes it in time. */
+  fareQuotes: Map<string, number>;
   stays: Stay[];
   hotelPicks: Map<string, HotelSelection>;
   hasHome: boolean;
@@ -125,12 +127,14 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
   const home: Home = { ...homeOf(profile), road: await roadLookup(homeOf(profile), planned) };
   const plan = planTrips(planned, home);
   const flightPicks = new Map(picks.map((p) => [p.legKey, p]));
+  const fareQuotes = await searchedFares(plan, flightPicks);
   return {
     profile,
     rows,
     plan,
     legs: plan.trips.flatMap((t) => t.legs),
     picks: flightPicks,
+    fareQuotes,
     stays: plan.trips.flatMap((t) => staysFor(t, flightPicks)),
     hotelPicks: new Map(hotels.map((h) => [h.stayKey, h])),
     hasHome: !!airportByCode(profile.homeAirport),
@@ -140,7 +144,41 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
 /** Flight and hotel picks, for checking them against the plan (lib/issues.ts). */
 export const picksOf = (s: SeasonPlan): Picks => ({ flights: s.picks, hotels: s.hotelPicks, stays: s.stays });
 
-/** A typical one-way economy fare for an unpicked leg: distance-based, only to size up cards before picking. */
+/**
+ * For legs not picked yet: the cheapest fare a real search (any user's, in the last three days) found on that route and
+ * day that lands in time. Sample fares are never cached, so never used.
+ */
+async function searchedFares(plan: Plan, picks: Map<string, unknown>) {
+  const out = new Map<string, number>();
+  const legs = plan.trips.flatMap((t) => t.legs).filter((l) => l.mode === "fly" && !picks.has(l.key) && l.fromAirport && l.toAirport);
+  if (!legs.length) return out;
+  const dates = [...new Set(legs.map((l) => l.date))];
+  const rows = await db
+    .select()
+    .from(apiCache)
+    .where(and(or(...dates.map((d) => like(apiCache.key, `flights:%:${d}:%`))), gt(apiCache.fetchedAt, new Date(Date.now() - 3 * 86_400_000))));
+  const stops = plan.trips.flatMap((t) => t.stops);
+  for (const l of legs) {
+    const fromStop = l.from.kind === "stop" ? stops.find((x) => x.interviewId === (l.from as { interviewId: string }).interviewId) : null;
+    for (const r of rows) {
+      const [, , from, to, date] = r.key.split(":");
+      if (date !== l.date || !from.split(",").includes(l.fromAirport!) || !to.split(",").includes(l.toAirport!)) continue;
+      for (const o of r.data as FlightOffer[])
+        if (o.from === l.fromAirport && o.to === l.toAirport && !pickProblem(o, l, fromStop) && o.price < (out.get(l.key) ?? Infinity)) out.set(l.key, o.price);
+    }
+  }
+  return out;
+}
+
+/** What an unpicked leg probably costs, and where the number came from. */
+export function legFare(s: Pick<SeasonPlan, "picks" | "fareQuotes">, leg: Leg): { price: number; source: "picked" | "searched" | "estimate" } {
+  const pick = s.picks.get(leg.key);
+  if (pick) return { price: flightPrice(pick), source: "picked" };
+  const q = s.fareQuotes.get(leg.key);
+  return q != null ? { price: q, source: "searched" } : { price: estimatedFare(leg), source: "estimate" };
+}
+
+/** A rough one-way economy fare from distance, used only until a leg has been searched or picked. */
 export function estimatedFare(leg: Leg) {
   const a = airportByCode(leg.fromAirport);
   const b = airportByCode(leg.toAirport);
@@ -157,7 +195,7 @@ export function seasonFlights(s: SeasonPlan): SeasonFlight[] {
       const pick = s.picks.get(l.key);
       return pick
         ? { legKey: l.key, date: l.date, price: flightPrice(pick), airline: pick.offer.airline, departures: airportsTouched(pick.offer), picked: true }
-        : { legKey: l.key, date: l.date, price: estimatedFare(l), airline: null, departures: l.fromAirport ? [l.fromAirport] : [], picked: false };
+        : { legKey: l.key, date: l.date, price: legFare(s, l).price, airline: null, departures: l.fromAirport ? [l.fromAirport] : [], picked: false };
     });
 }
 
@@ -248,7 +286,7 @@ export type CostSummary = {
   nights: number;
   stays: number;
   staysPicked: number;
-  /** True when anything is still an estimate (an unpicked flight or hotel). */
+  /** True when anything is a rough guess (a flight never searched, or a hotel not picked). */
   estimated: boolean;
 };
 
@@ -256,7 +294,8 @@ export type CostSummary = {
 export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
   const legs = s.legs.filter((l) => l.mode === "fly" && (tripIndex == null || l.tripIndex === tripIndex));
   const stays = s.stays.filter((x) => tripIndex == null || x.tripIndex === tripIndex);
-  const airfare = legs.reduce((n, l) => n + (s.picks.has(l.key) ? flightPrice(s.picks.get(l.key)!) : estimatedFare(l)), 0);
+  const fares = legs.map((l) => legFare(s, l));
+  const airfare = fares.reduce((n, f) => n + f.price, 0);
   const hotels = stays.reduce((n, x) => n + stayCost(s, x), 0);
   const flightsPicked = legs.filter((l) => s.picks.has(l.key)).length;
   const staysPicked = stays.filter((x) => s.hotelPicks.has(x.key)).length;
@@ -269,7 +308,7 @@ export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
     nights: stays.reduce((n, x) => n + x.nights, 0),
     stays: stays.length,
     staysPicked,
-    estimated: flightsPicked < legs.length || staysPicked < stays.length,
+    estimated: fares.some((f) => f.source === "estimate") || staysPicked < stays.length,
   };
 }
 

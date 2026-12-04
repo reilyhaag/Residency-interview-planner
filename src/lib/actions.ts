@@ -468,6 +468,28 @@ export async function agentUpdateInterview(
   refresh();
 }
 
+/**
+ * The helper's flight suggestions as the search actually returned them: the cards show these, never the numbers the
+ * model wrote. null for one that didn't come from a search; booked when that leg already has a booked flight.
+ */
+export async function checkFlightOffers(items: { legKey?: string; offer: unknown }[]): Promise<({ offer: FlightOffer; booked: boolean } | null)[]> {
+  const user = await requireUser();
+  const booked = new Set(
+    (await db.select({ legKey: flightSelections.legKey }).from(flightSelections).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.status, "booked")))).map((r) => r.legKey),
+  );
+  return Promise.all(
+    items.slice(0, 12).map(async (it) => {
+      const parsed = offerSchema.safeParse(it.offer);
+      if (!parsed.success) return null;
+      try {
+        return { offer: await trustedOffer(parsed.data as FlightOffer), booked: !!it.legKey && booked.has(it.legKey) };
+      } catch {
+        return null;
+      }
+    }),
+  );
+}
+
 /** A trip suggestion: stay-or-go-home choices for gaps, then flight picks for legs. */
 export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; stay: boolean | null }[]; flights?: { legKey: string; offer: unknown }[] }) {
   const user = await requireUser();
@@ -475,10 +497,11 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
     await ownInterview(user.id, g.interviewId);
     await db.update(interviews).set({ continueFromPrevious: g.stay, updatedAt: new Date() }).where(eq(interviews.id, g.interviewId));
   }
+  const kept: string[] = [];
   for (const f of plan.flights ?? []) {
     if (!LEG_KEY.test(f.legKey)) throw new Error("Bad leg");
     const offer = await trustedOffer(offerSchema.parse(f.offer) as FlightOffer);
-    await db
+    const saved = await db
       .insert(flightSelections)
       .values({ userId: user.id, legKey: f.legKey, offer, status: "tentative" })
       // A flight they've already booked stays: the helper's plan only fills in or replaces tentative picks.
@@ -486,9 +509,12 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
         target: [flightSelections.userId, flightSelections.legKey],
         set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() },
         setWhere: sql`${flightSelections.status} <> 'booked'`,
-      });
+      })
+      .returning({ legKey: flightSelections.legKey });
+    if (!saved.length) kept.push(f.legKey);
   }
   refresh();
+  return kept.length ? { keptBookedLegs: kept, note: "These legs already had a booked flight, so they were left as they were." } : undefined;
 }
 
 export async function agentSetHomeBase(input: { address?: string; airport?: string; maxDriveHours?: number }) {
@@ -613,6 +639,15 @@ export async function pickHotel(stay: { key: string; checkIn: string; checkOut: 
     .values({ userId: user.id, stayKey: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, hotel: h })
     .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", paidPrice: null, updatedAt: new Date() } });
   refresh();
+}
+
+/** The helper's hotel suggestion as the search returned it, for its card; null if it isn't from a search for that stay. */
+export async function checkHotelOffer(stay: { key: string }, hotel: unknown): Promise<HotelOption | null> {
+  const user = await requireUser();
+  const planned = (await getSeasonPlan(user.id)).stays.find((x) => x.key === stay.key);
+  const parsed = hotelSchema.safeParse(hotel);
+  if (!planned || !parsed.success) return null;
+  return trustedHotel(parsed.data as HotelOption, { checkIn: planned.checkIn, checkOut: planned.checkOut, near: planned.location }).catch(() => null);
 }
 
 export async function setHotelStatus(stayKey: string, raw: "tentative" | "booked") {

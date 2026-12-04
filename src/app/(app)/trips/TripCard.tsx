@@ -41,7 +41,7 @@ export function TripCard({
         </CardTitle>
         <CardAction className="text-sm text-muted-foreground">
           {c.total
-            ? `~${money(c.total)} · ${money(c.airfare)} flights + ${money(c.hotels)} hotels`
+            ? `~${money(c.total)} · ${money(c.airfare)} flights + ${money(c.hotels)} hotels${c.estimated ? " (some estimated)" : ""}`
             : "No flights or hotels"}
         </CardAction>
       </CardHeader>

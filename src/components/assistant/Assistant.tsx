@@ -25,7 +25,7 @@ import {
   proposeTripPlanSchema,
 } from "@/lib/agent/frontend-tools";
 import { ASK_EVENT } from "./AskButton";
-import { EventsCard, FeedbackCard, HomeBaseCard, HotelCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
+import { EventsCard, FeedbackCard, HomeBaseCard, HotelCard, InterviewsCard, InterviewUpdateCard, TripPlanCard, useCheckedOffers } from "./ProposalCards";
 import { HELPER_ERROR_ACTION, HELPER_ERROR_TEXT, helperErrorCode, type HelperErrorCode } from "@/lib/agent/errors";
 import { IDLE_RESET_MS } from "@/lib/agent/transcript";
 import { pickFlight } from "@/lib/actions";
@@ -83,7 +83,10 @@ type Status = "inProgress" | "executing" | "complete";
 function FlightCard({ args, status, respond, result }: { args: Partial<{ leg_key: string; why: string; offer: FlightOffer }>; status: Status; respond?: (r: unknown) => Promise<void>; result?: string }) {
   const [saving, setSaving] = useState(false);
   usePendingAnswer(status === "executing" && !!respond, (text) => void respond?.({ answer: "typed instead", text }));
-  const o = args.offer;
+  const checked = useCheckedOffers(status !== "inProgress" && args.offer?.segments?.length ? [{ legKey: args.leg_key, offer: args.offer }] : []);
+  // Show the flight as the search returned it, never the model's copy of it.
+  const real = checked?.[0];
+  const o = real?.offer ?? args.offer;
   const done = status === "complete";
   let outcome: string | undefined;
   try {
@@ -100,13 +103,15 @@ function FlightCard({ args, status, respond, result }: { args: Partial<{ leg_key
       <CardContent className="space-y-1 text-sm">
         <p className="text-base">
           {fmtTime(o.departLocal)} → {fmtTime(o.arriveLocal)}
-          {o.arriveLocal.slice(0, 10) !== o.departLocal.slice(0, 10) && ` ${fmtDay(o.arriveLocal)}`} · {money(o.price)}
+          {o.arriveLocal.slice(0, 10) !== o.departLocal.slice(0, 10) && ` ${fmtDay(o.arriveLocal)}`} · {real ? money(o.price) : checked ? "not from a search" : "checking fare…"}
         </p>
         <p className="text-muted-foreground">
           {o.airlineName} {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop` : "nonstop"} · {formatDuration(o.durationMin)}
         </p>
         {args.why && <p>{args.why}</p>}
         {o.provider === "sample" && <p className="text-xs text-status-warning-foreground">Sample fare</p>}
+        {checked && !real && <p className="text-xs text-destructive">This flight isn&apos;t from a search, so it can&apos;t be saved.</p>}
+        {real?.booked && <p className="text-xs text-muted-foreground">You&apos;ve already booked this leg; picking here won&apos;t replace it.</p>}
       </CardContent>
       <CardFooter className="gap-2">
         {done ? (
@@ -118,7 +123,7 @@ function FlightCard({ args, status, respond, result }: { args: Partial<{ leg_key
           <>
             <Button
               size="sm"
-              disabled={status !== "executing" || saving}
+              disabled={status !== "executing" || saving || !real}
               onClick={async () => {
                 if (!args.leg_key) return;
                 setSaving(true);

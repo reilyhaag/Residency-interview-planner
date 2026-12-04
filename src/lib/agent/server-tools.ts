@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { cardPrefs, costOf, estimatedFare, getInterview, getSeasonPlan, picksOf, searchPrograms, seasonFlights, shortName } from "@/lib/data";
+import { cardPrefs, costOf, legFare, getInterview, getSeasonPlan, picksOf, searchPrograms, seasonFlights, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
 import { FELLOWSHIP_TYPES, type FellowshipType } from "@/lib/fellowships";
 import { searchFlights } from "@/lib/flights";
@@ -68,7 +68,8 @@ export const serverTools = [
                     airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.paidPrice ?? pick.offer.price, paid: pick.paidPrice != null, status: pick.status,
                   }
                 : null,
-              estimatedFare: l.mode === "fly" && !pick ? estimatedFare(l) : undefined,
+              // "searched": the cheapest real fare found for this leg; "estimate": a rough guess from distance.
+              likelyFare: l.mode === "fly" && !pick ? legFare(s, l) : undefined,
             };
           }),
         })),
