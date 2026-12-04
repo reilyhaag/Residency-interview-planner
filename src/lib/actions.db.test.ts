@@ -146,4 +146,38 @@ describe.skipIf(!base)("authorization (database)", () => {
     await fb.setFeedbackStatus(id, "planned");
     expect((await listFeedback(A))[0].status).toBe("planned");
   });
+  it("feedback API: lists tickets and closes one, only with the token or as an admin", async () => {
+    process.env.FEEDBACK_API_TOKEN = "t".repeat(32);
+    const list = await import("@/app/api/feedback/route");
+    const one = await import("@/app/api/feedback/[id]/route");
+    const req = (url: string, init: RequestInit = {}, token?: string) =>
+      new Request(`http://app${url}`, { ...init, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+    const good = "t".repeat(32);
+
+    who.current = A; // signed in, not an admin
+    expect((await list.GET(req("/api/feedback"))).status).toBe(401);
+    expect((await list.GET(req("/api/feedback", {}, "wrong"))).status).toBe(401);
+
+    const res = await list.GET(req("/api/feedback?status=open", {}, good));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { feedback: { id: string; title: string; closed: boolean; author: { email: string } | null }[] };
+    expect(body.feedback.length).toBeGreaterThan(0);
+    expect(body.feedback.every((f) => !f.closed)).toBe(true);
+    const target = body.feedback[0];
+
+    const closed = await one.PATCH(req(`/api/feedback/${target.id}`, { method: "PATCH", body: JSON.stringify({ status: "closed" }) }, good), ctx(target.id));
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toMatchObject({ id: target.id, status: "done", closed: true });
+    const open = (await (await list.GET(req("/api/feedback?status=open", {}, good))).json()) as { feedback: { id: string }[] };
+    expect(open.feedback.some((f) => f.id === target.id)).toBe(false);
+
+    expect((await one.PATCH(req("/api/feedback/x", { method: "PATCH", body: JSON.stringify({ status: "bogus" }) }, good), ctx("x"))).status).toBe(400);
+    expect((await one.PATCH(req("/api/feedback/nope", { method: "PATCH", body: JSON.stringify({ status: "done" }) }, good), ctx("nope"))).status).toBe(404);
+    expect((await list.GET(req("/api/feedback?status=whatever", {}, good))).status).toBe(400);
+
+    delete process.env.FEEDBACK_API_TOKEN;
+    who.current = ADMIN; // a signed-in feedback admin can use it from the browser
+    expect((await list.GET(req("/api/feedback"))).status).toBe(200);
+  });
 });
