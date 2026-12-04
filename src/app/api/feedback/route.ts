@@ -1,6 +1,6 @@
 import { apiListFeedback, feedbackApiAllowed, listQuery } from "@/lib/feedback-api";
 
-// GET /api/feedback?status=open|closed|new,planned,done,declined&limit=100&before=<ISO time>
+// GET /api/feedback?status=open|closed|new,planned,done,declined&limit=100&before=<nextBefore from the previous page>
 // Everyone's feedback, newest first. Bearer FEEDBACK_API_TOKEN, or signed in as a feedback admin.
 export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };

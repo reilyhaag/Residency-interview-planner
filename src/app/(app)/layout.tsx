@@ -2,7 +2,7 @@ import { requireUser, signOut } from "@/auth";
 import { Sidebar, type NextUp } from "@/components/Sidebar";
 import { Assistant } from "@/components/assistant/Assistant";
 import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
-import { windowTooShort } from "@/lib/itinerary";
+import { legNeedsLook } from "@/lib/itinerary";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
@@ -17,7 +17,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       return {
         href: `/interviews/${r.interview.id}`,
         label: `${shortName(r.program)}${d ? ` · ${new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}` : ""}`,
-        warn: !!legIn && windowTooShort(legIn),
+        warn: !!legIn && legNeedsLook(legIn, season.plan.trips.flatMap((t) => t.stops), season.picks.get(legIn.key)?.offer),
       };
     });
 

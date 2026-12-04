@@ -232,11 +232,11 @@ describe("arrival deadlines (land 75 minutes before the interview)", () => {
     expect(leg).toMatchObject({ date: "2027-02-19", latestArrive: "2027-02-19T15:00", mustArrive: "2027-02-19T15:00" });
     expect(windowTooShort(leg)).toBe(false);
   });
-  it("ranks landing the night before ahead of a slightly cheaper red-eye", () => {
+  it("ranks a red-eye that makes it on price, like any other flight", () => {
     const [leg] = planTrips([iv("bos", "2027-02-19", BOS)], home).trips[0].legs;
     const o = (price: number, dep: string, arr: string) => ({ price, durationMin: 330, stops: 0, airline: "DL", departLocal: dep, arriveLocal: arr });
-    const ranked = rankOffers([o(290, "2027-02-18T22:00", "2027-02-19T05:40"), o(320, "2027-02-18T08:00", "2027-02-18T16:30")], leg);
-    expect(ranked.map((r) => r.price)).toEqual([320, 290]);
+    const ranked = rankOffers([o(320, "2027-02-18T08:00", "2027-02-18T16:30"), o(290, "2027-02-18T22:00", "2027-02-19T05:40")], leg);
+    expect(ranked.map((r) => r.price)).toEqual([290, 320]);
     expect(ranked.every((r) => r.fits)).toBe(true);
   });
   it("a dinner-only stop makes the dinner the deadline, not an optional flag", () => {
@@ -261,7 +261,7 @@ describe("arrival deadlines (land 75 minutes before the interview)", () => {
     const leg = plan.trips[0].legs[0];
     expect(leg).toMatchObject({ date: "2027-02-18", latestArrive: "2027-02-18T23:59", mustArrive: "2027-02-19T05:45" });
     expect(windowTooShort(leg)).toBe(false);
-    expect(findIssues(plan, new Map()).filter((i) => i.kind === "red-eye" || i.kind === "too-tight")).toEqual([]);
+    expect(findIssues(plan, new Map()).filter((i) => i.kind === "too-tight")).toEqual([]);
   });
   it("flies the next morning when nothing lands that night and the next interview starts later", () => {
     const plan = planTrips(
@@ -288,9 +288,16 @@ describe("arrival deadlines (land 75 minutes before the interview)", () => {
     expect(missedOptional({ departLocal: "2027-02-18T12:00", arriveLocal: "2027-02-18T20:30" }, leg)).toHaveLength(1);
     expect(missedOptional({ departLocal: "2027-02-18T06:00", arriveLocal: "2027-02-18T12:30" }, leg)).toEqual([]);
   });
-  it("a much cheaper red-eye still ranks first", () => {
-    const [leg] = planTrips([iv("bos", "2027-02-19", BOS)], home).trips[0].legs;
-    const o = (price: number, dep: string, arr: string) => ({ price, durationMin: 330, stops: 0, airline: "DL", departLocal: dep, arriveLocal: arr });
-    expect(rankOffers([o(200, "2027-02-18T22:00", "2027-02-19T05:40"), o(500, "2027-02-18T08:00", "2027-02-18T16:30")], leg).map((r) => r.price)).toEqual([200, 500]);
+  it("a morning second look on its own aims for the night before", () => {
+    const plan = planTrips([iv("bos", "2027-02-22", BOS, { events: [day("2027-02-22", { kind: "second_look", startTime: "09:00", endTime: "12:00" })] })], home);
+    expect(plan.trips[0].legs[0]).toMatchObject({ date: "2027-02-21", mustArrive: "2027-02-22T07:45" });
+  });
+  it("an optional event clashing with another interview isn't an overlap", () => {
+    const PHL = { lat: 39.9496, lng: -75.1932 };
+    const plan = planTrips(
+      [iv("bos", "2027-02-22", BOS, { events: [day("2027-02-22", { endTime: "12:00" }), day("2027-02-24", { kind: "second_look", startTime: null, endTime: null })] }), iv("phl", "2027-02-24", PHL, { events: [day("2027-02-24", { startTime: "10:00" })] })],
+      home,
+    );
+    expect(plan.conflicts).toEqual([]);
   });
 });

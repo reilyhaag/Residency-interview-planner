@@ -131,10 +131,15 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                           {hp ? <span className="font-medium">{hp.hotel.name}</span> : <span className="font-medium">Hotel</span>}
                           <span className="text-muted-foreground">
                             {" "}
-                            · {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)} · {x.nights} night{x.nights > 1 ? "s" : ""}
+                            · {fmtDay(hp?.checkIn ?? x.checkIn)} → {fmtDay(hp?.checkOut ?? x.checkOut)} · {x.nights} night{x.nights > 1 ? "s" : ""} needed
                             {hp?.hotel.nightly != null && ` · ${money(hp.hotel.nightly)}/night`}
                           </span>
                         </span>
+                        {hp && (hp.checkIn !== x.checkIn || hp.checkOut !== x.checkOut) && (
+                          <Badge variant="warning">
+                            <TriangleAlert aria-hidden /> Your flights need {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)}
+                          </Badge>
+                        )}
                         {hp && <Badge variant={hp.status === "booked" ? "success" : "info"}>{hp.status === "booked" ? "Booked" : "Picked"}</Badge>}
                         <Link href={`/trips/stay?key=${encodeURIComponent(x.key)}`} className={buttonVariants({ variant: hp ? "outline" : "default", size: "sm", className: "rounded-full" })}>
                           {hp ? "Change" : "Pick a hotel"}

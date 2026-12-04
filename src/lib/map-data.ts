@@ -1,6 +1,6 @@
 import { airportByCode } from "./geo";
 import type { MapPoint, MapRoute } from "@/components/map/types";
-import { windowTooShort } from "./itinerary";
+import { legNeedsLook } from "./itinerary";
 import { interviewDay, shortName, type SeasonPlan } from "./data";
 
 /** Map points and routes for a season (or one trip of it). */
@@ -34,8 +34,10 @@ export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPo
   s.plan.trips.forEach((t, i) => {
     if (onlyTrip != null && i !== onlyTrip) return;
     for (const leg of t.legs) {
-      const a = leg.mode === "fly" ? at(leg.fromAirport) : null;
-      const b = leg.mode === "fly" ? at(leg.toAirport) : null;
+      // The picked flight's airports when there is one.
+      const pick = s.picks.get(leg.key);
+      const a = leg.mode === "fly" ? at(pick?.offer.from ?? leg.fromAirport) : null;
+      const b = leg.mode === "fly" ? at(pick?.offer.to ?? leg.toAirport) : null;
       const stopLoc = (end: typeof leg.from) => {
         if (end.kind === "home") return home ?? null;
         const st = t.stops.find((x) => x.interviewId === end.interviewId);
@@ -43,7 +45,7 @@ export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPo
       };
       const from = a ?? stopLoc(leg.from);
       const to = b ?? stopLoc(leg.to);
-      if (from && to) routes.push({ from, to, mode: leg.mode, highlight: onlyTrip != null, warn: windowTooShort(leg) });
+      if (from && to) routes.push({ from, to, mode: leg.mode, highlight: onlyTrip != null, warn: legNeedsLook(leg, t.stops, pick?.offer) });
     }
   });
   if (home && onlyTrip == null)

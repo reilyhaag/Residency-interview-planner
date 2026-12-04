@@ -18,6 +18,16 @@ const STANFORD = { lat: 37.4331, lng: -122.1752 };
 const COLUMBIA = { lat: 40.8406, lng: -73.942 };
 
 describe("staysFor", () => {
+  it("follows the picked flights: a red-eye in and a flight home the next morning", () => {
+    const [trip] = planTrips([iv("bu", "2027-01-11", BOS)], home).trips;
+    const [out, back] = trip.legs;
+    const picks = new Map([
+      [out.key, { offer: { departLocal: "2027-01-10T22:00", arriveLocal: "2027-01-11T06:30" } }],
+      [back.key, { offer: { departLocal: "2027-01-12T09:00", arriveLocal: "2027-01-12T12:30" } }],
+    ]);
+    // Keyed by the planned check-in, so a hotel already picked stays attached.
+    expect(staysFor(trip, picks)).toEqual([expect.objectContaining({ key: "bu@2027-01-10", checkIn: "2027-01-11", checkOut: "2027-01-12", nights: 1 })]);
+  });
   it("books the night before the interview, checking out the day you fly home", () => {
     const [trip] = planTrips([iv("bu", "2027-02-19", BOS)], home).trips;
     expect(staysFor(trip)).toEqual([expect.objectContaining({ key: "bu@2027-02-18", checkIn: "2027-02-18", checkOut: "2027-02-19", nights: 1 })]);

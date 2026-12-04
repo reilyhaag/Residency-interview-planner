@@ -20,6 +20,8 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
   const { interview, program, events } = row;
   const stop = [...s.plan.trips.flatMap((t) => t.stops), ...s.plan.local].find((x) => x.interviewId === id);
   const trip = s.plan.trips.find((t) => t.stops.some((x) => x.interviewId === id));
+  const inLeg = trip?.legs.find((l) => l.to.kind === "stop" && l.to.interviewId === id);
+  const inPick = inLeg && inLeg.mode === "fly" ? s.picks.get(inLeg.key) : undefined;
   const gap = s.plan.gaps.find((g) => g.interviewId === id);
   const lat = interview.lat ?? program.lat;
   const lng = interview.lng ?? program.lng;
@@ -189,7 +191,6 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                   <p>
                     <span className="block text-muted-foreground">Land by</span>
                     {fmtDay(stop.mustArriveBy)} {fmtTime(stop.mustArriveBy)}
-                    {stop.arriveBy < stop.mustArriveBy && <span className="block text-muted-foreground">Ideally by {fmtDay(stop.arriveBy)} {fmtTime(stop.arriveBy)}</span>}
                   </p>
                   <p>
                     <span className="block text-muted-foreground">Free to leave</span>
@@ -197,7 +198,13 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                   </p>
                   <p>
                     <span className="block text-muted-foreground">Getting there</span>
-                    {stop.drivable ? "Drive from home" : stop.airport ? `Fly into ${stop.airport}` : "No airport found nearby"}
+                    {inPick
+                      ? `${inPick.offer.from} → ${inPick.offer.to}, landing ${fmtDay(inPick.offer.arriveLocal)} ${fmtTime(inPick.offer.arriveLocal)}`
+                      : stop.drivable
+                        ? "Drive from home"
+                        : stop.airport
+                          ? `Fly into ${stop.airport}`
+                          : "No airport found nearby"}
                   </p>
                   {trip && (
                     <Link href={`/trips/${trip.stops[0].interviewId}`} className="inline-block font-medium text-chart-1 hover:underline">

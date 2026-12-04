@@ -1,6 +1,6 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { currentUser } from "@/auth";
 import { db } from "@/db";
@@ -46,8 +46,11 @@ export const listQuery = z.object({
       return [...out] as (typeof STATUSES)[number][];
     }),
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  /** Paging: pass the previous page's nextBefore. */
-  before: z.iso.datetime().optional(),
+  /** Paging: pass the previous page's nextBefore ("<ISO time>~<id>"; a bare ISO time also works). */
+  before: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z(~[\w-]+)?$/, "Use the nextBefore from the previous page.")
+    .optional(),
 });
 
 export const updateBody = z
@@ -81,18 +84,27 @@ async function authors(ids: (string | null)[]) {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
+const ms = sql`date_trunc('milliseconds', ${feedback.createdAt})`;
+function beforeCursor(before: string) {
+  const [time, id] = before.split("~");
+  // created_at is a plain timestamp stored in UTC.
+  const at = new Date(time).toISOString().replace("Z", "");
+  return id ? sql`(${ms}, ${feedback.id}) < (${at}::timestamp, ${id})` : sql`${ms} < ${at}::timestamp`;
+}
+
 export async function apiListFeedback(q: z.output<typeof listQuery>) {
   const rows = await db
     .select()
     .from(feedback)
-    .where(and(q.status?.length ? inArray(feedback.status, q.status) : undefined, q.before ? lt(feedback.createdAt, new Date(q.before)) : undefined))
-    .orderBy(desc(feedback.createdAt))
+    .where(and(q.status?.length ? inArray(feedback.status, q.status) : undefined, q.before ? beforeCursor(q.before) : undefined))
+    // Millisecond time then id: a stable order that matches the cursor exactly (Postgres keeps microseconds, JS doesn't).
+    .orderBy(sql`${ms} desc`, sql`${feedback.id} desc`)
     .limit(q.limit + 1);
   const page = rows.slice(0, q.limit);
   const people = await authors(page.map((r) => r.userId));
   return {
     feedback: page.map((f) => toApi(f, f.userId ? people.get(f.userId) : undefined)),
-    nextBefore: rows.length > q.limit ? page.at(-1)!.createdAt.toISOString() : null,
+    nextBefore: rows.length > q.limit ? `${page.at(-1)!.createdAt.toISOString()}~${page.at(-1)!.id}` : null,
   };
 }
 

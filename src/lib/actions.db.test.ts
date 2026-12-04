@@ -176,6 +176,17 @@ describe.skipIf(!base)("authorization (database)", () => {
     expect((await one.PATCH(req("/api/feedback/nope", { method: "PATCH", body: JSON.stringify({ status: "done" }) }, good), ctx("nope"))).status).toBe(404);
     expect((await list.GET(req("/api/feedback?status=whatever", {}, good))).status).toBe(400);
 
+    // Paging one at a time visits every ticket exactly once.
+    const all = (await (await list.GET(req("/api/feedback?limit=500", {}, good))).json()) as { feedback: { id: string }[] };
+    const seen: string[] = [];
+    let before: string | null = null;
+    do {
+      const page = (await (await list.GET(req(`/api/feedback?limit=1${before ? `&before=${encodeURIComponent(before)}` : ""}`, {}, good))).json()) as { feedback: { id: string }[]; nextBefore: string | null };
+      seen.push(...page.feedback.map((f) => f.id));
+      before = page.nextBefore;
+    } while (before && seen.length < 50);
+    expect(seen).toEqual(all.feedback.map((f) => f.id));
+
     delete process.env.FEEDBACK_API_TOKEN;
     who.current = ADMIN; // a signed-in feedback admin can use it from the browser
     expect((await list.GET(req("/api/feedback"))).status).toBe(200);

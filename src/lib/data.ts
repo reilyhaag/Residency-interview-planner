@@ -124,13 +124,14 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
   const planned = rows.map(toPlanner);
   const home: Home = { ...homeOf(profile), road: await roadLookup(homeOf(profile), planned) };
   const plan = planTrips(planned, home);
+  const flightPicks = new Map(picks.map((p) => [p.legKey, p]));
   return {
     profile,
     rows,
     plan,
     legs: plan.trips.flatMap((t) => t.legs),
-    picks: new Map(picks.map((p) => [p.legKey, p])),
-    stays: plan.trips.flatMap(staysFor),
+    picks: flightPicks,
+    stays: plan.trips.flatMap((t) => staysFor(t, flightPicks)),
     hotelPicks: new Map(hotels.map((h) => [h.stayKey, h])),
     hasHome: !!airportByCode(profile.homeAirport),
   };

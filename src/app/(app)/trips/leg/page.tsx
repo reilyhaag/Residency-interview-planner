@@ -98,7 +98,14 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   // The estimated chance each flight is cancelled, bumped or misses a connection (shown, and a small ranking cost).
   const risks = new Map<string, OfferRisk>((result?.offers ?? []).map((o) => [o.id, offerRisk(o)]));
   const ranked = result
-    ? rankOffers(result.offers.filter(inFilter), leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!))
+    ? rankOffers(
+        result.offers.filter(inFilter),
+        leg,
+        s.profile.preferredAirlines,
+        s.profile.avoidedAirlines,
+        (o) => riskCost(risks.get(o.id)!),
+        (o) => pickProblem(o, leg, fromStop) != null,
+      )
     : [];
   const fitting = ranked.filter((o) => o.fits);
   const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
@@ -175,7 +182,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
       </nav>
       <div>
         <p className="text-sm text-muted-foreground">
-          {fromName} → {toName} · {fmtDay(leg.date)}
+          {fromName} → {toName} · {fmtDay(pick ? pick.offer.departLocal.slice(0, 10) : leg.date)}
         </p>
         <h1 className="mt-1 text-3xl font-normal tracking-tight">
           {origin.city} ({origin.iata}) → {dest.city} ({dest.iata})
@@ -232,7 +239,8 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           <CardContent className="flex flex-wrap items-center gap-4">
             <div className="flex-1">
               <p className="text-lg">
-                {fmtDay(pick.offer.departLocal)} · {fmtTime(pick.offer.departLocal)} → {fmtTime(pick.offer.arriveLocal)} · {money(pick.paidPrice ?? pick.offer.price)}
+                {fmtDay(pick.offer.departLocal)} · {fmtTime(pick.offer.departLocal)} → {fmtTime(pick.offer.arriveLocal)}
+                {pick.offer.arriveLocal.slice(0, 10) !== pick.offer.departLocal.slice(0, 10) && ` ${fmtDay(pick.offer.arriveLocal)}`} · {money(pick.paidPrice ?? pick.offer.price)}
                 {pick.paidPrice != null && <span className="ml-1 text-sm text-muted-foreground">paid</span>}
               </p>
               <p className="text-sm text-muted-foreground">
@@ -256,7 +264,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           <CardHeader className="py-4">
             <CardTitle className="font-medium">
               {shown.length} flight{shown.length === 1 ? "" : "s"}
-              {!sp.all && fitting.length > 0 ? " that fit" : ""}
+              {!sp.all && fitting.length > 0 ? " that make it" : ""}
             </CardTitle>
             <CardDescription className="flex flex-wrap items-center gap-2">
               From {airportChip(null, "from")}
@@ -268,7 +276,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                 href={`/trips/leg?${new URLSearchParams({ key: leg.key, ...(fromFilter ? { from: fromFilter } : {}), ...(toFilter ? { to: toFilter } : {}), ...(sp.all ? {} : { all: "1" }) })}`}
                 className="text-sm underline"
               >
-                {sp.all ? "Only ones that fit" : hidden > 0 ? `Show all (${hidden} more outside your times)` : "Show all"}
+                {sp.all ? "Only ones that make it" : hidden > 0 ? `Show all (${hidden} more that land late or leave mid-interview)` : "Show all"}
               </Link>
             </CardAction>
           </CardHeader>
@@ -292,8 +300,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     })()}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
                     {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
-                    {o.fits &&
-                      missedOptional(o, leg).map((e) => (
+                    {missedOptional(o, leg).map((e) => (
                         <Badge key={e.start} variant="warning">
                           Misses the {e.kind === "social" ? "dinner" : e.kind === "tour" ? "tour" : e.kind === "second_look" ? "second look" : "event"} {fmtDay(e.start.slice(0, 10))} {fmtTime(e.start.slice(11))}
                         </Badge>

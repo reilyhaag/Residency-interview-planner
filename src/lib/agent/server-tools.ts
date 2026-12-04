@@ -8,7 +8,7 @@ import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps
 import { airportByCode, distanceKm } from "@/lib/geo";
 import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
-import { daysBetween, LAND_BEFORE_MIN, missedOptional, rankOffers, windowTooShort } from "@/lib/itinerary";
+import { daysBetween, LAND_BEFORE_MIN, legNeedsLook, missedOptional, pickProblem, rankOffers } from "@/lib/itinerary";
 import { offerRisk, riskCost } from "@/lib/flights/risk";
 import { FEEDBACK_STATUS_LABELS, listFeedback } from "@/lib/feedback";
 import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
@@ -30,7 +30,7 @@ export const serverTools = [
   tool({
     name: "get_season",
     description:
-      "The whole plan in one call: home base and travel rules, every trip with its legs (leg key, airports, date, time window, mode, picked flight), drives from home, gaps between interviews, and problems (red-eyes, windows too short, costly gaps). Start here for most questions.",
+      "The whole plan in one call: home base and travel rules, every trip with its legs (leg key, airports, date, when they're free to leave, when they must land, mode, picked flight), drives from home, gaps between interviews, and problems (overlapping interviews, legs no flight can make, picked flights that land too late or leave mid-interview, costly gaps, picks left over from old plans). Start here for most questions.",
     schema: z.object({}),
     run: async (_, user) => {
       const s = await getSeasonPlan(user.userId);
@@ -48,7 +48,7 @@ export const serverTools = [
               const h = s.hotelPicks.get(x.key);
               return { key: x.key, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: h ? { name: h.hotel.name, total: h.paidPrice ?? h.hotel.total, paid: h.paidPrice != null, nightly: h.hotel.nightly, status: h.status } : null };
             }),
-          interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, aimToArriveBy: x.arriveBy, mustLandBy: x.mustArriveBy, freeFrom: x.freeFrom })),
+          interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, mustLandBy: x.mustArriveBy, freeFrom: x.freeFrom, optionalEvents: x.optional })),
           legs: t.legs.map((l) => {
             const pick = s.picks.get(l.key);
             return {
@@ -58,11 +58,16 @@ export const serverTools = [
               to: l.toAirport,
               date: l.date,
               leaveAfter: l.earliestDepart,
-              aimToLandBy: l.latestArrive,
-              mustLandBy: l.mustArrive ?? l.latestArrive,
-              cantLandByAim: windowTooShort(l),
-              cantLandInTime: windowTooShort({ ...l, latestArrive: l.mustArrive ?? l.latestArrive }),
-              picked: pick ? { airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.paidPrice ?? pick.offer.price, paid: pick.paidPrice != null, status: pick.status } : null,
+              mustLandBy: l.mustArrive,
+              noFlightMakesIt: !pick && legNeedsLook(l, t.stops),
+              picked: pick
+                ? {
+                    from: pick.offer.from,
+                    to: pick.offer.to,
+                    problem: pickProblem(pick.offer, l, l.from.kind === "stop" ? t.stops.find((x) => x.interviewId === (l.from as { interviewId: string }).interviewId) : null),
+                    airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.paidPrice ?? pick.offer.price, paid: pick.paidPrice != null, status: pick.status,
+                  }
+                : null,
               estimatedFare: l.mode === "fly" && !pick ? estimatedFare(l) : undefined,
             };
           }),
@@ -114,7 +119,7 @@ export const serverTools = [
   tool({
     name: "search_flights",
     description:
-      "Search one-way flights for a leg of the plan (by leg_key from get_season), optionally from/to a nearby alternate airport or on another date. Returns the best options first, each marked whether it fits the leg's time window, with the full offer to pass to propose_flight.",
+      "Search one-way flights for a leg of the plan (by leg_key from get_season), optionally from/to a nearby alternate airport or on another date. Returns the best options first, each with any real problem (lands after the deadline, or leaves before the interview it departs from ends), its estimated disruption risk and any optional events it skips, plus the full offer to pass to propose_flight.",
     schema: z.object({
       leg_key: z.string(),
       from: z.string().optional().describe("Alternate origin airport code"),
@@ -143,17 +148,20 @@ export const serverTools = [
         throw e;
       }
       const risks = new Map(result.offers.map((o) => [o.id, offerRisk(o)]));
-      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!)).slice(0, 8);
+      const fromStop = leg.from.kind === "stop" ? s.plan.trips.flatMap((x) => x.stops).find((x) => x.interviewId === (leg.from as { interviewId: string }).interviewId) : null;
+      const problemOf = (o: { departLocal: string; arriveLocal: string }) => pickProblem(o, leg, fromStop);
+      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!), (o) => problemOf(o) != null).slice(0, 8);
       return {
         sampleFares: result.sample,
-        window: {
-          leaveAfter: leg.earliestDepart,
-          mustLandBy: leg.mustArrive ?? leg.latestArrive,
-          aimToLandBy: leg.latestArrive,
-          note: `mustLandBy is ${LAND_BEFORE_MIN} minutes before the interview (fits = lands by it); landing by aimToLandBy (the night before) is better.`,
-        },
+        mustLandBy: leg.mustArrive,
+        note: `mustLandBy is ${LAND_BEFORE_MIN} minutes before the interview. Any flight without a problem works; which one is their call.`,
         riskNote: "risk.disruptPct: estimated chance of a cancellation, bump or missed connection. highCancel names an airline that cancels unusually often. missesOptional lists optional events (dinners, tours, second looks) the flight would skip; only the interview is required.",
-        offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id), missesOptional: missedOptional(o, leg).map((e) => e.start) })),
+        offers: ranked.map(({ score: _s, fits: _f, ...o }) => ({
+          ...o,
+          problem: problemOf(o),
+          risk: risks.get(o.id),
+          missesOptional: missedOptional(o, leg).map((e) => ({ kind: e.kind, start: e.start })),
+        })),
       };
     },
   }),

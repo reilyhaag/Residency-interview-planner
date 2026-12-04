@@ -231,6 +231,7 @@ export function TripPlanCard(p: CardProps<z.infer<typeof proposeTripPlanSchema>>
               <li key={f.legKey} className="flex flex-wrap justify-between gap-2">
                 <span>
                   {f.offer.from} → {f.offer.to} · {fmtDay(f.offer.departLocal)} {fmtTime(f.offer.departLocal)}–{fmtTime(f.offer.arriveLocal)}
+                  {f.offer.arriveLocal.slice(0, 10) !== f.offer.departLocal.slice(0, 10) && ` ${fmtDay(f.offer.arriveLocal)}`}
                   <span className="text-muted-foreground"> · {f.offer.airlineName} {f.offer.segments.map((s) => s.flightNumber).join("+")}</span>
                 </span>
                 <span>{money(f.offer.price)}</span>

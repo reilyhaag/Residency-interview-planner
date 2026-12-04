@@ -8,7 +8,7 @@ import { LAND_BEFORE_MIN, pickProblem, windowTooShort, type Leg, type Plan } fro
 import type { Stay } from "./stays";
 
 export type Issue = {
-  kind: "conflict" | "red-eye" | "too-tight" | "gap" | "no-location" | "pick-mismatch" | "orphan-pick";
+  kind: "conflict" | "too-tight" | "gap" | "no-location" | "pick-mismatch" | "orphan-pick";
   title: string;
   detail: string;
   href: string;
@@ -25,7 +25,6 @@ export type Picks = {
 
 export const ISSUE_LABEL: Record<Issue["kind"], string> = {
   conflict: "Overlap",
-  "red-eye": "Red-eye",
   "too-tight": "Too tight",
   gap: "Stay out?",
   "no-location": "Location",

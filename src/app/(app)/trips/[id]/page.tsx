@@ -5,8 +5,8 @@ import { requireUser } from "@/auth";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { costOf, getSeasonPlan, shortName } from "@/lib/data";
-import { findIssues } from "@/lib/issues";
+import { costOf, getSeasonPlan, picksOf, shortName } from "@/lib/data";
+import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtRange, money } from "@/lib/format";
 import { TripCard, tripHref } from "../TripCard";
@@ -24,7 +24,9 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const map = seasonMapData(s, trip.index);
   const ids = new Set(trip.stops.map((x) => x.interviewId));
   const legKeys = new Set(trip.legs.map((l) => l.key));
-  const issues = findIssues(s.plan, labels).filter((i) => (i.interviewId && ids.has(i.interviewId)) || [...legKeys].some((k) => i.href.includes(encodeURIComponent(k))));
+  const issues = findIssues(s.plan, labels, picksOf(s)).filter(
+    (i) => (i.interviewId && ids.has(i.interviewId)) || [...ids].some((x) => i.href === `/interviews/${x}`) || [...legKeys].some((k) => i.href.includes(encodeURIComponent(k))),
+  );
   const gap = s.plan.gaps.find((g) => g.interviewId === trip.stops[0].interviewId);
   const c = costOf(s, trip.index);
   const prev = s.plan.trips[trip.index - 1];
@@ -89,7 +91,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                     {i.title}
                   </Link>
                   <span className="shrink-0 text-xs font-medium text-chart-1">
-                    {i.kind === "red-eye" ? "Red-eye" : i.kind === "too-tight" ? "Too tight" : i.kind === "gap" ? "Stay out?" : "Location"}
+                    {ISSUE_LABEL[i.kind]}
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{i.detail}</p>

@@ -273,15 +273,25 @@ const offerSchema = z.object({
   changeable: z.boolean().optional(),
 });
 
-export async function pickFlight(legKey: string, offerJson: string) {
+/**
+ * Pick a flight for a leg. With keepBooked (the helper's cards), a flight they've already booked is left alone and
+ * false comes back; picking on the leg page replaces it, since they chose to.
+ */
+export async function pickFlight(legKey: string, offerJson: string, keepBooked = false): Promise<boolean> {
   const user = await requireUser();
   if (!LEG_KEY.test(legKey)) throw new Error("Bad leg");
   const offer = await trustedOffer(offerSchema.parse(JSON.parse(offerJson)) as FlightOffer);
-  await db
+  const saved = await db
     .insert(flightSelections)
     .values({ userId: user.id, legKey, offer, status: "tentative" })
-    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() } });
+    .onConflictDoUpdate({
+      target: [flightSelections.userId, flightSelections.legKey],
+      set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() },
+      ...(keepBooked ? { setWhere: sql`${flightSelections.status} <> 'booked'` } : {}),
+    })
+    .returning({ id: flightSelections.legKey });
   refresh();
+  return saved.length > 0;
 }
 
 /** Program names of this person's interviews, by interview id: the helper's cards show these, not what the model wrote. */

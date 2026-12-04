@@ -99,7 +99,8 @@ function FlightCard({ args, status, respond, result }: { args: Partial<{ leg_key
       </CardHeader>
       <CardContent className="space-y-1 text-sm">
         <p className="text-base">
-          {fmtTime(o.departLocal)} → {fmtTime(o.arriveLocal)} · {money(o.price)}
+          {fmtTime(o.departLocal)} → {fmtTime(o.arriveLocal)}
+          {o.arriveLocal.slice(0, 10) !== o.departLocal.slice(0, 10) && ` ${fmtDay(o.arriveLocal)}`} · {money(o.price)}
         </p>
         <p className="text-muted-foreground">
           {o.airlineName} {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop` : "nonstop"} · {formatDuration(o.durationMin)}
@@ -122,8 +123,11 @@ function FlightCard({ args, status, respond, result }: { args: Partial<{ leg_key
                 if (!args.leg_key) return;
                 setSaving(true);
                 try {
-                  await pickFlight(args.leg_key, JSON.stringify(o));
-                  await respond?.({ answer: "picked" });
+                  if (await pickFlight(args.leg_key, JSON.stringify(o), true)) await respond?.({ answer: "picked" });
+                  else {
+                    toast.error("You've already booked a flight for this leg. Change it on the leg's page if you mean to.");
+                    await respond?.({ answer: "error", error: "That leg already has a booked flight, so nothing changed. They can replace it on the leg page." });
+                  }
                 } catch {
                   toast.error("That didn't save.");
                   await respond?.({ answer: "error", error: "save failed" });

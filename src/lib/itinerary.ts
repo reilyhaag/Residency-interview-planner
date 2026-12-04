@@ -195,14 +195,16 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
   const mustArriveTimed = required.kind === "interview" || !!required.startTime;
   // Land LAND_BEFORE_MIN before it; an untimed tour or second look: by 3 pm that day.
   const mustArriveBy = mustArriveTimed ? addMinutes(startOf(required), -LAND_BEFORE_MIN) : at(required.date, "15:00");
-  // The target: the night before an interview day; otherwise the deadline itself. Dinners never set it.
-  const arriveBy = required.kind === "interview" ? at(addDays(required.date, -1), "23:59") : mustArriveBy;
+  // The target: the night before an interview day or a morning event; otherwise the deadline itself. Dinners never set it.
+  const morning = mustArriveTimed && timeOf(startOf(required)) < "12:00";
+  const arriveBy = required.kind === "interview" || morning ? at(addDays(required.date, -1), "23:59") : mustArriveBy;
   const optional = core.length ? events.filter((e) => !core.includes(e)).map((e) => ({ kind: e.kind, start: startOf(e), end: endOf(e) })) : [];
   // Leaving once the required events are over, skipping optional ones after them.
   const coreFree = core.length ? addMinutes(latestEnd(core), 120) : null;
   const freeFromSkippingSocial = coreFree && coreFree < freeFrom ? coreFree : null;
-  const startAt = startOf(first);
-  const endAt = events.map(endOf).sort().at(-1)!;
+  // For overlaps: only what they must attend (an optional event clashing with another interview can be skipped).
+  const startAt = startOf(required);
+  const endAt = latestEnd(core.length ? core : events);
   const homeLoc = homeLocation(home);
   const drive = homeLoc && location ? driveBetween(home, homeLoc, location) : null;
   const drivable = drive != null && drive.hours <= (home.maxDriveHours ?? DEFAULT_MAX_DRIVE_HOURS);
@@ -228,6 +230,9 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
     drivable,
   };
 }
+
+/** The earliest they can leave a stop on a day: skipping optional events after the interview when that's the same day. */
+const leaveAt = (s: Stop, date: string) => (s.freeFromSkippingSocial && dateOf(s.freeFromSkippingSocial) === date ? s.freeFromSkippingSocial : s.freeFrom);
 
 export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
   const list = travelInterviews(interviews);
@@ -271,15 +276,17 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
 
   const local: Stop[] = [];
   const trips: Trip[] = [];
-  let prevFree: string | null = null;
+  // A local (driven) interview just before a trip: don't leave until it's over.
+  let prevLocalFree: string | null = null;
   for (const group of groups) {
-    const busyUntil = prevFree;
-    prevFree = group.at(-1)!.freeFrom;
+    const busyUntil = prevLocalFree;
     // Within driving distance of home: no trip to plan, they drive in (ground options cover the how).
     if (group.length === 1 && group[0].drivable) {
       local.push(group[0]);
+      prevLocalFree = group[0].freeFromSkippingSocial ?? group[0].freeFrom;
       continue;
     }
+    prevLocalFree = null;
     const tripIndex = trips.length;
     const legs: Leg[] = [];
     const first = group[0];
@@ -333,7 +340,7 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
       const windowOn = (date: string) => ({
         date,
         // Skipping a dinner at the end is allowed (and flagged); missing the next interview is not.
-        earliestDepart: date === freeDate ? (a.freeFromSkippingSocial ?? a.freeFrom) : at(date, "06:00"),
+        earliestDepart: date === freeDate ? leaveAt(a, date) : at(date, "06:00"),
         latestArrive: date === dueDate ? b.arriveBy : at(date, "23:59"),
       });
       const sameDayOk = timeOf(a.freeFrom) <= "19:00" && freeDate <= dueDate;
@@ -361,7 +368,7 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     // hours), otherwise the next morning. Nothing is due at home, so this leg is never too tight.
     const homeOn = (date: string) => ({
       date,
-      earliestDepart: date === dateOf(last.freeFrom) ? (last.freeFromSkippingSocial ?? last.freeFrom) : at(date, "06:00"),
+      earliestDepart: date === dateOf(last.freeFrom) ? leaveAt(last, date) : at(date, "06:00"),
       latestArrive: at(date, "23:59"),
     });
     const sameEvening = timeOf(last.freeFrom) <= "19:30";
@@ -403,11 +410,6 @@ export function flightClockMinutes(leg: Pick<Leg, "fromAirport" | "toAirport">) 
 /** Land at least this long before the interview starts: deplane, get a car, get there. */
 export const LAND_BEFORE_MIN = 75;
 
-/**
- * Landing after the target (the night before) but still in time: no sleep, and nothing to switch to if it's
- * cancelled. About a hotel night, so a red-eye has to be clearly cheaper to rank first.
- */
-export const AFTER_TARGET_COST = 200;
 /** Each optional dinner a flight skips: flagged, and nudged behind flights that keep it. */
 export const MISSED_OPTIONAL_COST = 75;
 
@@ -436,13 +438,23 @@ export function pickProblem(
   return null;
 }
 
+/**
+ * Whether a leg needs a look: its picked flight lands too late or leaves mid-interview, or, with nothing picked,
+ * no flight at all is fast enough to make it.
+ */
+export function legNeedsLook(leg: Leg, stops: Pick<Stop, "interviewId" | "freeFrom" | "freeFromSkippingSocial">[], pick?: { departLocal: string; arriveLocal: string } | null) {
+  if (pick) return pickProblem(pick, leg, leg.from.kind === "stop" ? stops.find((x) => x.interviewId === (leg.from as { interviewId: string }).interviewId) : null) != null;
+  return leg.mode === "fly" && windowTooShort({ ...leg, latestArrive: leg.mustArrive ?? leg.latestArrive });
+}
+
 export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg: Pick<Leg, "earliestDepart" | "latestArrive"> & { mustArrive?: string | null }) {
   return o.departLocal >= leg.earliestDepart && o.arriveLocal <= (leg.mustArrive ?? leg.latestArrive);
 }
 
 /**
- * Best offers first: ones that fit the window, then by a blend of price and time (an hour of travel is worth
- * about $40 to a busy applicant), the estimated disruption risk, landing after the night before nudged back, nonstops nudged ahead, preferred airlines nudged ahead, avoided airlines last.
+ * Best offers first: ones without a real problem (see pickProblem; by default, ones in the leg's window), then by
+ * a blend of price and time (an hour of travel is worth about $40 to a busy applicant), the estimated disruption
+ * risk, skipped optional events, nonstops and preferred airlines nudged ahead, avoided airlines last.
  */
 export function rankOffers<T extends { price: number; durationMin: number; stops: number; airline: string; departLocal: string; arriveLocal: string }>(
   offers: T[],
@@ -451,13 +463,14 @@ export function rankOffers<T extends { price: number; durationMin: number; stops
   avoidedAirlines: string[] = [],
   /** Dollars added for risk (see flights/risk.ts): cancellations, bumps and missed connections. */
   extraCost: (o: T) => number = () => 0,
+  /** True when an offer has a real problem; defaults to being outside the leg's window. */
+  hasProblem: (o: T) => boolean = (o) => !fitsWindow(o, leg),
 ): (T & { fits: boolean; score: number })[] {
   return offers
     .map((o) => {
-      const fits = fitsWindow(o, leg);
-      const afterTarget = fits && leg.mustArrive != null && o.arriveLocal > leg.latestArrive ? AFTER_TARGET_COST : 0;
+      const fits = !hasProblem(o);
       const skipped = missedOptional(o, { optionalFrom: leg.optionalFrom ?? [], optionalTo: leg.optionalTo ?? [] }).length * MISSED_OPTIONAL_COST;
-      const score = o.price + extraCost(o) + afterTarget + skipped + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (avoidedAirlines.includes(o.airline) ? 5_000 : 0) + (fits ? 0 : 10_000);
+      const score = o.price + extraCost(o) + skipped + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (avoidedAirlines.includes(o.airline) ? 5_000 : 0) + (fits ? 0 : 10_000);
       return { ...o, fits, score };
     })
     .sort((a, b) => a.score - b.score);

@@ -9,7 +9,7 @@ import { costOf, getSeasonPlan, picksOf, shortName } from "@/lib/data";
 import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtLong, fmtRange, money } from "@/lib/format";
-import { daysBetween, windowTooShort } from "@/lib/itinerary";
+import { daysBetween, legNeedsLook } from "@/lib/itinerary";
 import { GapButton } from "./trips/GapButton";
 
 export default async function OverviewPage() {
@@ -175,7 +175,7 @@ export default async function OverviewPage() {
                 const fl = t.legs.filter((l) => l.mode === "fly");
                 const done = fl.filter((l) => s.picks.has(l.key)).length;
                 const c = costOf(s, t.index);
-                const tight = t.legs.some(windowTooShort);
+                const tight = t.legs.some((l) => legNeedsLook(l, t.stops, s.picks.get(l.key)?.offer));
                 return (
                   <tr key={t.index} className="relative cursor-pointer border-t hover:bg-muted/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
                     <td className="px-5 py-3 whitespace-nowrap">{fmtRange(t.start, t.end)}</td>
@@ -185,7 +185,7 @@ export default async function OverviewPage() {
                       </Link>
                     </td>
                     <td className="px-2 py-3 text-muted-foreground">
-                      {t.legs.map((l) => (l.mode === "drive" ? "drive" : `${l.fromAirport ?? "?"}→${l.toAirport ?? "?"}`)).join(" · ")}
+                      {t.legs.map((l) => (l.mode === "drive" ? "drive" : `${s.picks.get(l.key)?.offer.from ?? l.fromAirport ?? "?"}→${s.picks.get(l.key)?.offer.to ?? l.toAirport ?? "?"}`)).join(" · ")}
                     </td>
                     <td className="px-2 py-3 tabular-nums">
                       {done} / {fl.length}

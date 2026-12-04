@@ -1,5 +1,5 @@
-// Hotel nights a trip needs, from its legs: you check in the day you arrive at a stop and check out the day you
-// leave it. Pure and tested.
+// Hotel nights a trip needs, from its legs (or the flights picked for them): you check in the day you arrive at a
+// stop and check out the day you leave it. Pure and tested.
 import type { LatLng } from "./geo";
 import { addDays, windowTooShort, type Trip } from "./itinerary";
 
@@ -16,21 +16,30 @@ export type Stay = {
 
 const days = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 
-export function staysFor(trip: Trip): Stay[] {
+type PickedTimes = Map<string, { offer: { departLocal: string; arriveLocal: string } }>;
+
+export function staysFor(trip: Trip, picks?: PickedTimes): Stay[] {
   const out: Stay[] = [];
   for (const stop of trip.stops) {
     const inLeg = trip.legs.find((l) => l.to.kind === "stop" && l.to.interviewId === stop.interviewId);
     const outLeg = trip.legs.find((l) => l.from.kind === "stop" && l.from.interviewId === stop.interviewId);
     if (!inLeg || !outLeg) continue;
     // Flying in overnight (a leg too short to land the night before) means arriving the next morning: no hotel that night.
-    const checkIn = inLeg.mode === "fly" && windowTooShort(inLeg) ? addDays(inLeg.date, 1) : inLeg.date;
-    const nights = days(checkIn, outLeg.date);
+    const planned = inLeg.mode === "fly" && windowTooShort(inLeg) ? addDays(inLeg.date, 1) : inLeg.date;
+    // Picked flights win: the night they land (before 4 am counts as the night before) to the day they fly out.
+    const inPick = inLeg.mode === "fly" ? picks?.get(inLeg.key) : undefined;
+    const outPick = outLeg.mode === "fly" ? picks?.get(outLeg.key) : undefined;
+    const landed = inPick?.offer.arriveLocal;
+    const checkIn = landed ? (landed.slice(11, 16) < "04:00" ? addDays(landed.slice(0, 10), -1) : landed.slice(0, 10)) : planned;
+    const checkOut = outPick ? outPick.offer.departLocal.slice(0, 10) : outLeg.date;
+    const nights = days(checkIn, checkOut);
     if (nights < 1) continue;
     out.push({
-      key: `${stop.interviewId}@${checkIn}`,
+      // Keyed by the planned check-in, so a hotel pick stays attached when a flight pick shifts the dates.
+      key: `${stop.interviewId}@${planned}`,
       interviewId: stop.interviewId,
       checkIn,
-      checkOut: outLeg.date,
+      checkOut,
       nights,
       location: stop.location,
       tripIndex: trip.index,
