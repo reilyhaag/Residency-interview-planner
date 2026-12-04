@@ -173,7 +173,6 @@ describe("fixed interview dates", () => {
       home,
     );
     const text = findIssues(plan, new Map()).map((i) => i.detail).join(" ").toLowerCase();
-    expect(text).toContain("overnight");
     expect(text).not.toMatch(/move|reschedul|different date|another date|leave .*early|leave the .*interview/);
   });
 });
@@ -185,13 +184,16 @@ describe("picks the plan moved away from", () => {
     const out = plan.trips[0].legs[0];
     const issues = pickIssues(plan, {
       flights: new Map([
-        [out.key, { status: "booked", offer: offer("LAX", "BOS", "2027-02-17T08:00", "2027-02-17T16:30") }],
+        [out.key, { status: "booked", offer: offer("LAX", "BOS", "2027-02-18T23:00", "2027-02-19T07:30") }],
+        // Another airport or an earlier day is their call: not flagged.
+        [plan.trips[0].legs[1].key, { status: "tentative", offer: offer("PVD", "LAX", "2027-02-20T08:00", "2027-02-20T11:30") }],
         ["home>gone", { status: "tentative", offer: offer("LAX", "JFK", "2027-01-06T08:00", "2027-01-06T16:30") }],
       ]),
       hotels: new Map([["gone@2027-01-06", { status: "booked", checkIn: "2027-01-06", checkOut: "2027-01-08", hotel: { name: "Hyatt" } }]]),
       stays: [],
     });
     expect(issues.map((i) => i.kind)).toEqual(["pick-mismatch", "orphan-pick", "orphan-pick"]);
+    expect(issues[0].detail).toContain("lands 7:30");
     expect(issues[0].detail).toContain("booked");
     expect(issues[2].detail).toContain("cancel it with the hotel");
   });

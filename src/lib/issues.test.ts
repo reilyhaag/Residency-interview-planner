@@ -25,8 +25,8 @@ describe("findIssues", () => {
     home,
   );
   const issues = findIssues(plan, new Map(["stanford", "columbia", "brown", "harvard", "hoag"].map((x) => [x, x])));
-  it("calls a next-day cross-country hop a red-eye", () => {
-    expect(issues.find((i) => i.title === "stanford → columbia")?.kind).toBe("red-eye");
+  it("doesn't flag a next-day cross-country hop that a red-eye still makes", () => {
+    expect(issues.find((i) => i.title === "stanford → columbia")).toBeUndefined();
   });
   it("suggests staying out over a short gap between nearby interviews", () => {
     expect(issues.find((i) => i.kind === "gap")).toMatchObject({ title: "brown → harvard", interviewId: "harvard" });

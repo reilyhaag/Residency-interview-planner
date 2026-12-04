@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import { costOf, type SeasonPlan } from "@/lib/data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
-import { fitsWindow, windowTooShort, type Trip } from "@/lib/itinerary";
+import { pickProblem, windowTooShort, type Trip } from "@/lib/itinerary";
 import { carlessDrives, carRentalUrl } from "@/lib/rental";
 import { rideshareEstimate } from "@/lib/google/maps";
 import { formatDuration } from "@/lib/flights/types";
@@ -32,8 +32,10 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
       <ol>
         {t.legs.map((l) => {
           const pick = s.picks.get(l.key);
-          const tight = windowTooShort(l);
-          const pickOff = !!pick && (pick.offer.from !== l.fromAirport || pick.offer.to !== l.toAirport || !fitsWindow(pick.offer, l));
+          // No flight can make it at all (only shown until something's picked).
+          const tight = !pick && windowTooShort({ ...l, latestArrive: l.mustArrive ?? l.latestArrive });
+          const fromStop = l.from.kind === "stop" ? t.stops.find((x) => x.interviewId === (l.from as { interviewId: string }).interviewId) : null;
+          const problem = pick ? pickProblem(pick.offer, l, fromStop) : null;
           const noCar = carless.get(l.key);
           const to = l.to.kind === "stop" ? labels.get(l.to.interviewId) : "Home";
           const from = l.from.kind === "stop" ? labels.get(l.from.interviewId) : "Home";
@@ -47,16 +49,23 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">
-                    {l.mode === "fly" ? `${l.fromAirport ?? "?"} → ${l.toAirport ?? "?"}` : `Drive ${from} → ${to}`}
+                    {l.mode === "fly"
+                      ? `${pick?.offer.from ?? l.fromAirport ?? "?"} → ${pick?.offer.to ?? l.toAirport ?? "?"}`
+                      : `Drive ${from} → ${to}`}
                     <span className="font-normal text-muted-foreground">
                       {" "}
-                      · {fmtDay(l.date)} · leave after {fmtTime(l.earliestDepart)}, land by {fmtTime(l.mustArrive ?? l.latestArrive)}
-                      {(l.mustArrive ?? l.latestArrive).slice(0, 10) !== l.date && ` ${fmtDay((l.mustArrive ?? l.latestArrive).slice(0, 10))}`}
+                      ·{" "}
+                      {pick
+                        ? fmtDay(pick.offer.departLocal.slice(0, 10))
+                        : `${fmtDay(l.date)} · leave after ${fmtTime(l.earliestDepart)}, land by ${fmtTime(l.mustArrive ?? l.latestArrive)}${
+                            (l.mustArrive ?? l.latestArrive).slice(0, 10) !== l.date ? ` ${fmtDay((l.mustArrive ?? l.latestArrive).slice(0, 10))}` : ""
+                          }`}
                     </span>
                   </p>
                   {pick ? (
                     <p className="text-sm text-muted-foreground">
-                      {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtTime(pick.offer.departLocal)} – {fmtTime(pick.offer.arriveLocal)} ·{" "}
+                      {pick.offer.airlineName} {pick.offer.segments.map((x) => x.flightNumber).join(" + ")} · {fmtTime(pick.offer.departLocal)} – {fmtTime(pick.offer.arriveLocal)}
+                      {pick.offer.arriveLocal.slice(0, 10) !== pick.offer.departLocal.slice(0, 10) && ` ${fmtDay(pick.offer.arriveLocal.slice(0, 10))}`} ·{" "}
                       {pick.offer.stops ? `${pick.offer.stops} stop` : "nonstop"}
                       {pick.offer.durationMin > 0 && ` · ${formatDuration(pick.offer.durationMin)}`}
                     </p>
@@ -83,12 +92,13 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                 </div>
                 {tight && (
                   <Badge variant="warning">
-                    <TriangleAlert aria-hidden /> Window too short
+                    <TriangleAlert aria-hidden /> No flight makes it
                   </Badge>
                 )}
-                {pickOff && (
+                {problem && (
                   <Badge variant="warning">
-                    <TriangleAlert aria-hidden /> Pick no longer fits
+                    <TriangleAlert aria-hidden />{" "}
+                    {problem.kind === "late" ? `Lands after ${fmtTime(problem.by)}` : `Leaves before ${from} ends`}
                   </Badge>
                 )}
                 {pick && <Badge variant={pick.status === "booked" ? "success" : "info"}>{pick.status === "booked" ? "Booked" : "Picked"}</Badge>}

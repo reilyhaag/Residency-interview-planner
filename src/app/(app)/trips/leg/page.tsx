@@ -11,7 +11,7 @@ import { searchFlights } from "@/lib/flights";
 import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
 import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/maps";
 import { airportByCode, nearbyAirports } from "@/lib/geo";
-import { addMinutes, flightClockMinutes, LAND_BEFORE_MIN, missedOptional, rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
+import { addMinutes, flightClockMinutes, LAND_BEFORE_MIN, missedOptional, pickProblem, rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
 import { localToInstant, tzForState } from "@/lib/timezones";
 import { AIRLINE_NAME, LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
@@ -108,7 +108,6 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const due = leg.mustArrive ?? leg.latestArrive;
   // Too tight: nothing makes even the hard deadline. Overnight: nothing lands by the night-before target.
   const tight = leg.mode === "fly" && windowTooShort({ ...leg, latestArrive: due });
-  const overnight = !tight && leg.mustArrive != null && windowTooShort(leg);
 
   // Ground: from the interview to the departure airport, and from the arrival airport to the next interview.
   const homeLoc = s.profile.homeLat != null && s.profile.homeLng != null ? { lat: s.profile.homeLat, lng: s.profile.homeLng } : null;
@@ -201,18 +200,11 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                 : `${fmtDay(due.slice(0, 10))}, ${LAND_BEFORE_MIN} min before ${toName}'s ${({ interview: "interview", social: "dinner", tour: "tour", second_look: "second look", other: "first event" } as const)[toStop.mustArriveFor]}`
               : "Home the same day"}
           </p>
-          {toStop && leg.latestArrive < due && <p className="text-muted-foreground">Ideally by {fmtTime(leg.latestArrive)} {fmtDay(leg.latestArrive.slice(0, 10))}</p>}
         </div>
         {tight && (
           <p role="alert" className="flex max-w-md items-start gap-2 rounded-2xl bg-card p-3 text-status-warning-foreground">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
             No flight is fast enough to land in time. Check the earliest departures and other nearby airports, or drive if it&apos;s close.
-          </p>
-        )}
-        {overnight && (
-          <p className="flex max-w-md items-start gap-2 rounded-2xl bg-card p-3 text-muted-foreground">
-            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-            Nothing lands the night before. Late and overnight flights below still make it.
           </p>
         )}
       </section>
@@ -294,7 +286,10 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                       {fmtTime(o.departLocal)} → {fmtTime(o.arriveLocal)}
                       {o.arriveLocal.slice(0, 10) > o.departLocal.slice(0, 10) && <sup className="text-xs text-muted-foreground"> +1</sup>}
                     </span>
-                    {!o.fits && <Badge variant="warning">Outside window</Badge>}
+                    {(() => {
+                      const p = pickProblem(o, leg, fromStop);
+                      return p && <Badge variant="warning">{p.kind === "late" ? `Lands after ${fmtTime(p.by)}` : `Leaves before ${fromName} ends`}</Badge>;
+                    })()}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
                     {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
                     {o.fits &&

@@ -129,7 +129,7 @@ export default async function OverviewPage() {
           </CardAction>
         </CardHeader>
         <CardContent>
-          {!issues.length && <p className="text-sm text-muted-foreground">No overlaps, red-eyes, tight connections or costly gaps right now.</p>}
+          {!issues.length && <p className="text-sm text-muted-foreground">No overlaps, impossible connections or costly gaps right now.</p>}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {issues.map((i) => (
               <div key={i.title + i.kind} className="rounded-2xl bg-muted p-3.5">

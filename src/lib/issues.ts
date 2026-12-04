@@ -4,7 +4,7 @@
 // Interview dates are fixed: nothing here ever suggests moving one or leaving an interview early. Fixes are always
 // in the travel (an overnight flight, the next morning, another airport) or, for an optional dinner, skipping it.
 import { airportByCode } from "./geo";
-import { fitsWindow, windowTooShort, type Leg, type Plan } from "./itinerary";
+import { LAND_BEFORE_MIN, pickProblem, windowTooShort, type Leg, type Plan } from "./itinerary";
 import type { Stay } from "./stays";
 
 export type Issue = {
@@ -67,20 +67,16 @@ export function findIssues(plan: Plan, labels: Map<string, string>, picks?: Pick
 
   for (const trip of plan.trips)
     for (const leg of trip.legs) {
-      if (leg.mode !== "fly") continue;
-      // Can't land by the night-before target: fine if a late or overnight flight still makes the hard deadline.
-      if (!windowTooShort(leg)) continue;
-      const hardTooShort = windowTooShort({ ...leg, latestArrive: leg.mustArrive ?? leg.latestArrive });
+      // Only when no flight at all can make it; a picked flight is checked on its own below.
+      if (leg.mode !== "fly" || picks?.flights.has(leg.key)) continue;
+      if (!windowTooShort({ ...leg, latestArrive: leg.mustArrive ?? leg.latestArrive })) continue;
       if (leg.from.kind === "stop" && leg.to.kind === "stop" && overlapping(leg.from.interviewId, leg.to.interviewId)) continue;
       const from = leg.from.kind === "stop" ? label(leg.from.interviewId, leg.fromLabel) : "Home";
       const to = leg.to.kind === "stop" ? label(leg.to.interviewId, leg.toLabel) : "home";
-      const due = leg.mustArrive ?? leg.latestArrive;
       out.push({
-        kind: hardTooShort ? "too-tight" : "red-eye",
+        kind: "too-tight",
         title: `${from} → ${to}`,
-        detail: hardTooShort
-          ? tooTightDetail(leg, to)
-          : `Free ${fmtTime(leg.earliestDepart)} ${day(leg.earliestDepart.slice(0, 10))}: nothing lands at ${to} that night. A late or overnight flight still works if it lands by ${fmtTime(due)} ${day(due.slice(0, 10))}.`,
+        detail: tooTightDetail(leg, to),
         href: `/trips/leg?key=${encodeURIComponent(leg.key)}`,
       });
     }
@@ -130,6 +126,7 @@ const flightName = (o: { airlineName?: string; segments?: { flightNumber: string
 export function pickIssues(plan: Plan, picks: Picks): Issue[] {
   const out: Issue[] = [];
   const legs = new Map(plan.trips.flatMap((t) => t.legs).map((l) => [l.key, l]));
+  const stops = new Map(plan.trips.flatMap((t) => t.stops).map((s) => [s.interviewId, s]));
   for (const [key, p] of picks.flights) {
     const leg = legs.get(key);
     const booked = p.status === "booked";
@@ -144,14 +141,16 @@ export function pickIssues(plan: Plan, picks: Picks): Issue[] {
       });
       continue;
     }
-    const airportsMoved = p.offer.from !== leg.fromAirport || p.offer.to !== leg.toAirport;
-    if (airportsMoved || !fitsWindow(p.offer, leg))
+    const problem = pickProblem(p.offer, leg, leg.from.kind === "stop" ? stops.get(leg.from.interviewId) : null);
+    if (problem)
       out.push({
         kind: "pick-mismatch",
         title: flightName(p.offer),
-        detail: airportsMoved
-          ? `This leg now flies ${leg.fromAirport} → ${leg.toAirport}.${booked ? " You've booked it, so check with the airline." : " Pick again."}`
-          : `It no longer fits the leg: leave after ${fmtTime(leg.earliestDepart)} ${day(leg.date)}, land by ${fmtTime(leg.mustArrive ?? leg.latestArrive)} ${day((leg.mustArrive ?? leg.latestArrive).slice(0, 10))}.${booked ? " You've booked it, so check with the airline." : " Pick again."}`,
+        detail:
+          (problem.kind === "late"
+            ? `It lands ${fmtTime(p.offer.arriveLocal)} ${day(p.offer.arriveLocal.slice(0, 10))}, after ${fmtTime(problem.by)} ${day(problem.by.slice(0, 10))} (${LAND_BEFORE_MIN} min before the interview).`
+            : `It leaves ${fmtTime(p.offer.departLocal)} ${day(p.offer.departLocal.slice(0, 10))}, before the interview there ends (about ${fmtTime(problem.until)}).`) +
+          (booked ? " You've booked it, so check with the airline." : ""),
         href: `/trips/leg?key=${encodeURIComponent(key)}`,
       });
   }

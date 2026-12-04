@@ -421,6 +421,21 @@ export function missedOptional(o: { departLocal: string; arriveLocal: string }, 
 }
 
 /** Whether an offer fits a leg: leaves once they're free and lands by the hard deadline (local times compare as strings). */
+/**
+ * What's actually wrong with a picked flight, if anything: it lands after the deadline (LAND_BEFORE_MIN before the
+ * interview), or it leaves before the interview it's leaving from is over. Anything else is the applicant's call.
+ */
+export function pickProblem(
+  o: { departLocal: string; arriveLocal: string },
+  leg: Pick<Leg, "mustArrive">,
+  fromStop?: Pick<Stop, "freeFrom" | "freeFromSkippingSocial"> | null,
+): { kind: "late"; by: string } | { kind: "early"; until: string } | null {
+  if (leg.mustArrive && o.arriveLocal > leg.mustArrive) return { kind: "late", by: leg.mustArrive };
+  const over = fromStop ? addMinutes(fromStop.freeFromSkippingSocial ?? fromStop.freeFrom, -120) : null;
+  if (over && o.departLocal < over) return { kind: "early", until: over };
+  return null;
+}
+
 export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg: Pick<Leg, "earliestDepart" | "latestArrive"> & { mustArrive?: string | null }) {
   return o.departLocal >= leg.earliestDepart && o.arriveLocal <= (leg.mustArrive ?? leg.latestArrive);
 }
