@@ -11,16 +11,16 @@ import { searchFlights } from "@/lib/flights";
 import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
 import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/maps";
 import { airportByCode, nearbyAirports } from "@/lib/geo";
-import { rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
+import { addMinutes, flightClockMinutes, LAND_BEFORE_MIN, missedOptional, rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
 import { localToInstant, tzForState } from "@/lib/timezones";
-import { LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
+import { AIRLINE_NAME, LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls } from "./FlightButtons";
 import { BookedFlightForm } from "./BookedFlightForm";
 import { PaidPrice } from "@/components/PaidPrice";
-import { BUMP_TIPS, CARRIER_STATS_PERIOD, CARRIER_STATS_SOURCE, offerRisk, RISK_LABEL, riskCost, type OfferRisk } from "@/lib/flights/risk";
+import { BUMP_TIPS, CARRIER_STATS_PERIOD, CARRIER_STATS_SOURCE, offerRisk, riskCost, type OfferRisk } from "@/lib/flights/risk";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
 const GROUND_LABEL = { drive: "Drive", transit: "Transit", rideshare: "Rideshare" } as const;
@@ -95,9 +95,8 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
     }
   }
   const inFilter = (o: { from: string; to: string }) => (!fromFilter || o.from === fromFilter) && (!toFilter || o.to === toFilter);
-  // Heading to an interview, a stranding means a missed interview; heading home, it's a late night.
-  const deadline = leg.to.kind === "stop" ? leg.latestArrive : null;
-  const risks = new Map<string, OfferRisk>((result?.offers ?? []).map((o) => [o.id, offerRisk(o, result!.offers, deadline)]));
+  // The estimated chance each flight is cancelled, bumped or misses a connection (shown, and a small ranking cost).
+  const risks = new Map<string, OfferRisk>((result?.offers ?? []).map((o) => [o.id, offerRisk(o)]));
   const ranked = result
     ? rankOffers(result.offers.filter(inFilter), leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!))
     : [];
@@ -106,13 +105,18 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const hidden = ranked.length - shown.length;
   const countAt = (which: "from" | "to", code: string) => (result?.offers ?? []).filter((o) => o[which] === code).length;
   const pick = s.picks.get(leg.key);
-  const tight = windowTooShort(leg);
+  const due = leg.mustArrive ?? leg.latestArrive;
+  // Too tight: nothing makes even the hard deadline. Overnight: nothing lands by the night-before target.
+  const tight = leg.mode === "fly" && windowTooShort({ ...leg, latestArrive: due });
+  const overnight = !tight && leg.mustArrive != null && windowTooShort(leg);
 
   // Ground: from the interview to the departure airport, and from the arrival airport to the next interview.
   const homeLoc = s.profile.homeLat != null && s.profile.homeLng != null ? { lat: s.profile.homeLat, lng: s.profile.homeLng } : null;
   const depTz = tzForState(fromStop?.state ?? airportByCode(origin.iata)?.state);
   const arrTz = tzForState(toStop?.state ?? airportByCode(dest.iata)?.state);
-  const arriveLocal = pick?.offer.arriveLocal ?? leg.latestArrive;
+  // No pick yet: about when the soonest flight would land (not the 11:59 pm target).
+  const soonest = flightClockMinutes(leg);
+  const arriveLocal = pick?.offer.arriveLocal ?? (soonest != null ? addMinutes(leg.earliestDepart, soonest + 60) : leg.latestArrive);
   const [groundOut, groundIn] = await Promise.all([
     (fromStop?.location ?? (leg.from.kind === "home" ? homeLoc : null))
       ? groundOptions(fromStop?.location ?? homeLoc!, origin, { arrive: localToInstant(pick?.offer.departLocal ?? leg.earliestDepart, depTz) }).catch(() => null)
@@ -183,17 +187,32 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
         <div>
           <p className="text-muted-foreground">Leave after</p>
           <p className="text-2xl font-light">{fmtTime(leg.earliestDepart)}</p>
-          <p className="text-muted-foreground">{fromStop ? `${fromName} ends, plus 2 h to the airport` : fmtDay(leg.earliestDepart)}</p>
+          <p className="text-muted-foreground">
+            {fromStop ? `${fmtDay(leg.earliestDepart.slice(0, 10))}, after ${fromName}${fromStop.freeFromSkippingSocial && leg.earliestDepart === fromStop.freeFromSkippingSocial ? " (its dinner skipped)" : ""}, plus 2 h to the airport` : fmtDay(leg.earliestDepart)}
+          </p>
         </div>
         <div>
-          <p className="text-muted-foreground">Arrive by</p>
-          <p className="text-2xl font-light">{fmtTime(leg.latestArrive)}</p>
-          <p className="text-muted-foreground">{toStop ? `90 min before ${toName}'s first event, or the night before` : "Home the same day"}</p>
+          <p className="text-muted-foreground">Land by</p>
+          <p className="text-2xl font-light">{fmtTime(due)}</p>
+          <p className="text-muted-foreground">
+            {toStop
+              ? !toStop.mustArriveTimed
+                ? `${fmtDay(due.slice(0, 10))}: ${toName}'s ${toStop.mustArriveFor === "tour" ? "tour" : "first event"} has no time yet`
+                : `${fmtDay(due.slice(0, 10))}, ${LAND_BEFORE_MIN} min before ${toName}'s ${({ interview: "interview", social: "dinner", tour: "tour", second_look: "second look", other: "first event" } as const)[toStop.mustArriveFor]}`
+              : "Home the same day"}
+          </p>
+          {toStop && leg.latestArrive < due && <p className="text-muted-foreground">Ideally by {fmtTime(leg.latestArrive)} {fmtDay(leg.latestArrive.slice(0, 10))}</p>}
         </div>
         {tight && (
           <p role="alert" className="flex max-w-md items-start gap-2 rounded-2xl bg-card p-3 text-status-warning-foreground">
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-            This window is shorter than the flight. Look at red-eyes (show flights outside the window), leaving the interview early, or moving a date.
+            No flight is fast enough to land in time. Check the earliest departures and other nearby airports, or drive if it&apos;s close.
+          </p>
+        )}
+        {overnight && (
+          <p className="flex max-w-md items-start gap-2 rounded-2xl bg-card p-3 text-muted-foreground">
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+            Nothing lands the night before. Late and overnight flights below still make it.
           </p>
         )}
       </section>
@@ -278,33 +297,28 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     {!o.fits && <Badge variant="warning">Outside window</Badge>}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
                     {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
-                    {(() => {
-                      const r = risks.get(o.id);
-                      if (!r || r.level === "low" || !o.fits) return null;
-                      return (
-                        <Badge variant={r.level === "high" ? "danger" : "warning"} title={r.reasons.join(". ")}>
-                          {RISK_LABEL[r.level]}
+                    {o.fits &&
+                      missedOptional(o, leg).map((e) => (
+                        <Badge key={e.start} variant="warning">
+                          Misses the {e.kind === "social" ? "dinner" : "event"} {fmtDay(e.start.slice(0, 10))} {fmtTime(e.start.slice(11))}
                         </Badge>
-                      );
+                      ))}
+                    {(() => {
+                      const hc = risks.get(o.id)?.highCancel;
+                      return hc ? (
+                        <Badge variant="warning">
+                          {AIRLINE_NAME[hc.airline] ?? hc.airline} cancels {hc.cancelPct}% of flights
+                        </Badge>
+                      ) : null;
                     })()}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {o.airlineName} · {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop (${o.segments.slice(0, -1).map((x) => x.to).join(", ")})` : "nonstop"} · {formatDuration(o.durationMin)}
                     {o.checkedBagsIncluded ? ` · ${o.checkedBagsIncluded} bag included` : ""}
                   </p>
-                  {(() => {
-                    const r = risks.get(o.id);
-                    if (!r || !o.fits) return null;
-                    return (
-                      <p className="text-xs text-muted-foreground">
-                        {deadline
-                          ? `~${r.missPct < 0.1 ? "<0.1" : r.missPct}% chance of not getting there in time · ${r.backups ? `${r.backups} later ${o.airlineName} flight${r.backups === 1 ? "" : "s"} to fall back on` : "no later flight to fall back on"}`
-                          : `~${r.disruptPct}% chance of a cancellation, bump or missed connection`}
-                        {r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).length > 0 &&
-                          ` · ${r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).join(" · ")}`}
-                      </p>
-                    );
-                  })()}
+                  {risks.get(o.id) && (
+                    <p className="text-xs text-muted-foreground">~{risks.get(o.id)!.disruptPct}% estimated chance of a cancellation, bump or missed connection</p>
+                  )}
                 </div>
                 <span className="text-xl font-light tabular-nums">{money(o.price)}</span>
                 <PickButton legKey={leg.key} offer={o} current={pick?.offer.id === o.id} />
@@ -327,8 +341,8 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
             <CardHeader>
               <CardTitle className="font-medium">Getting bumped or stranded</CardTitle>
               <CardDescription>
-                Involuntary bumps are rare (well under 1 in 10,000 passengers). Cancellations and missed connections are what strand people, so the
-                ranking counts all three, and how many later flights you could be rebooked on.
+                Involuntary bumps are rare (well under 1 in 10,000 passengers). Cancellations and missed connections are what strand people; each
+                flight shows the estimated chance of any of the three.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
@@ -338,7 +352,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                 ))}
               </ul>
               <p className="text-xs text-muted-foreground">
-                Airline rates: {CARRIER_STATS_SOURCE}, {CARRIER_STATS_PERIOD}. Connection and rebooking odds are estimates.
+                Airline rates: {CARRIER_STATS_SOURCE}, {CARRIER_STATS_PERIOD}. Connection odds are estimates.
               </p>
             </CardContent>
           </Card>

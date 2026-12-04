@@ -50,7 +50,8 @@ export function TripCard({ s, trip: t, labels }: { s: SeasonPlan; trip: Trip; la
                     {l.mode === "fly" ? `${l.fromAirport ?? "?"} → ${l.toAirport ?? "?"}` : `Drive ${from} → ${to}`}
                     <span className="font-normal text-muted-foreground">
                       {" "}
-                      · {fmtDay(l.date)} · leave after {fmtTime(l.earliestDepart)}, arrive by {fmtTime(l.latestArrive)}
+                      · {fmtDay(l.date)} · leave after {fmtTime(l.earliestDepart)}, land by {fmtTime(l.mustArrive ?? l.latestArrive)}
+                      {(l.mustArrive ?? l.latestArrive).slice(0, 10) !== l.date && ` ${fmtDay((l.mustArrive ?? l.latestArrive).slice(0, 10))}`}
                     </span>
                   </p>
                   {pick ? (

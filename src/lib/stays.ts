@@ -22,7 +22,7 @@ export function staysFor(trip: Trip): Stay[] {
     const inLeg = trip.legs.find((l) => l.to.kind === "stop" && l.to.interviewId === stop.interviewId);
     const outLeg = trip.legs.find((l) => l.from.kind === "stop" && l.from.interviewId === stop.interviewId);
     if (!inLeg || !outLeg) continue;
-    // Flying in overnight (a leg too short for a daytime flight) means arriving the next morning: no hotel that night.
+    // Flying in overnight (a leg too short to land the night before) means arriving the next morning: no hotel that night.
     const checkIn = inLeg.mode === "fly" && windowTooShort(inLeg) ? addDays(inLeg.date, 1) : inLeg.date;
     const nights = days(checkIn, outLeg.date);
     if (nights < 1) continue;

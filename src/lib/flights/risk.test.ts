@@ -31,45 +31,27 @@ const offer = (segments: FlightSegment[], airline = "DL"): FlightOffer => ({
 });
 
 describe("flight risk", () => {
-  const morning = offer([seg("SFO", "JFK", "07:00", "15:30")]);
-  const evening = offer([seg("SFO", "JFK", "13:00", "21:30")]);
-  const deadline = "2027-01-10T22:00";
-
-  it("an early flight with later ones behind it rarely costs the interview", () => {
-    const r = offerRisk(morning, [morning, evening], deadline);
-    expect(r.backups).toBe(1);
-    expect(r.missPct).toBeLessThan(offerRisk(evening, [morning, evening], deadline).missPct);
+  it("a nonstop's risk is about its airline's cancellation rate", () => {
+    const r = offerRisk(offer([seg("SFO", "JFK", "07:00", "15:30")]));
+    expect(r.disruptPct).toBeGreaterThan(0.5);
+    expect(r.disruptPct).toBeLessThan(3);
+    expect(r.highCancel).toBeNull();
   });
 
-  it("the last flight that makes it is flagged", () => {
-    const r = offerRisk(evening, [morning, evening], deadline);
-    expect(r.backups).toBe(0);
-    expect(r.reasons.join()).toMatch(/nothing to rebook onto/);
+  it("tight connections and regional jets raise it", () => {
+    const easy = offerRisk(offer([seg("SFO", "DFW", "06:00", "11:30"), seg("DFW", "JFK", "13:30", "17:30")]));
+    const tight = offerRisk(offer([seg("SFO", "DFW", "06:00", "11:30"), seg("DFW", "JFK", "12:10", "16:40", { aircraft: "Embraer 175" })]));
+    expect(tight.disruptPct).toBeGreaterThan(easy.disruptPct);
   });
 
-  it("tight connections and regional jets add risk", () => {
-    const easy = offer([seg("SFO", "DFW", "06:00", "11:30"), seg("DFW", "JFK", "13:00", "17:30")]);
-    const tight = offer([seg("SFO", "DFW", "06:00", "11:30"), seg("DFW", "JFK", "12:10", "16:40", { aircraft: "Embraer 175" })]);
-    const a = offerRisk(easy, [], deadline);
-    const b = offerRisk(tight, [], deadline);
-    expect(b.disruptPct).toBeGreaterThan(a.disruptPct);
-    expect(b.reasons.join()).toMatch(/40-minute connection/);
-    expect(b.reasons.join()).toMatch(/Regional jet/);
+  it("flags airlines that cancel unusually often, on any flight of the trip", () => {
+    expect(offerRisk(offer([seg("BOS", "JFK", "07:00", "08:30", { carrier: "B6" })], "B6")).highCancel).toMatchObject({ airline: "B6" });
+    expect(offerRisk(offer([seg("SFO", "DEN", "06:00", "09:30", { carrier: "UA" }), seg("DEN", "JFK", "11:00", "16:30", { carrier: "NK" })], "UA")).highCancel).toMatchObject({ airline: "NK" });
   });
 
-  it("going home there's no interview to miss", () => {
-    const r = offerRisk(evening, [evening], null);
-    expect(r.missPct).toBe(0);
-    expect(r.disruptPct).toBeGreaterThan(0);
-  });
-
-  it("only the same airline from the same airport counts as a backup", () => {
-    const other = offer([seg("SFO", "JFK", "14:00", "21:00")], "UA");
-    const oak = offer([seg("OAK", "JFK", "14:00", "21:00")]);
-    expect(offerRisk(morning, [morning, other, oak], deadline).backups).toBe(0);
-  });
-
-  it("risk costs dollars in the ranking", () => {
-    expect(riskCost(offerRisk(evening, [evening], deadline))).toBeGreaterThan(riskCost(offerRisk(morning, [morning, evening], deadline)));
+  it("costs a little in the ranking", () => {
+    const r = offerRisk(offer([seg("SFO", "JFK", "07:00", "15:30")]));
+    expect(riskCost(r)).toBeGreaterThan(0);
+    expect(riskCost(r)).toBeLessThan(10);
   });
 });

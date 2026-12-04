@@ -8,7 +8,7 @@ import { groundOptions, hasGoogleMaps, searchHospitals } from "@/lib/google/maps
 import { airportByCode, distanceKm } from "@/lib/geo";
 import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
-import { daysBetween, rankOffers, windowTooShort } from "@/lib/itinerary";
+import { daysBetween, LAND_BEFORE_MIN, missedOptional, rankOffers, windowTooShort } from "@/lib/itinerary";
 import { offerRisk, riskCost } from "@/lib/flights/risk";
 import { FEEDBACK_STATUS_LABELS, listFeedback } from "@/lib/feedback";
 import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
@@ -48,7 +48,7 @@ export const serverTools = [
               const h = s.hotelPicks.get(x.key);
               return { key: x.key, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, picked: h ? { name: h.hotel.name, total: h.paidPrice ?? h.hotel.total, paid: h.paidPrice != null, nightly: h.hotel.nightly, status: h.status } : null };
             }),
-          interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, arriveBy: x.arriveBy, freeFrom: x.freeFrom })),
+          interviews: t.stops.map((x) => ({ id: x.interviewId, name: labels.get(x.interviewId), firstDay: x.firstDate, aimToArriveBy: x.arriveBy, mustLandBy: x.mustArriveBy, freeFrom: x.freeFrom })),
           legs: t.legs.map((l) => {
             const pick = s.picks.get(l.key);
             return {
@@ -58,8 +58,10 @@ export const serverTools = [
               to: l.toAirport,
               date: l.date,
               leaveAfter: l.earliestDepart,
-              arriveBy: l.latestArrive,
-              windowTooShort: windowTooShort(l),
+              aimToLandBy: l.latestArrive,
+              mustLandBy: l.mustArrive ?? l.latestArrive,
+              cantLandByAim: windowTooShort(l),
+              cantLandInTime: windowTooShort({ ...l, latestArrive: l.mustArrive ?? l.latestArrive }),
               picked: pick ? { airline: pick.offer.airlineName, flights: pick.offer.segments.map((x) => x.flightNumber).join("+"), depart: pick.offer.departLocal, arrive: pick.offer.arriveLocal, price: pick.paidPrice ?? pick.offer.price, paid: pick.paidPrice != null, status: pick.status } : null,
               estimatedFare: l.mode === "fly" && !pick ? estimatedFare(l) : undefined,
             };
@@ -140,16 +142,18 @@ export const serverTools = [
         if (e instanceof UsageLimitError) return "Today's limit of new flight searches is used up. Searches already run still work; say so and suggest the Google Flights links on the leg page.";
         throw e;
       }
-      const deadline = leg.to.kind === "stop" ? leg.latestArrive : null;
-      const risks = new Map(result.offers.map((o) => [o.id, offerRisk(o, result.offers, deadline)]));
+      const risks = new Map(result.offers.map((o) => [o.id, offerRisk(o)]));
       const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!)).slice(0, 8);
       return {
         sampleFares: result.sample,
-        window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
-        riskNote: deadline
-          ? "risk.missPct: estimated chance of not arriving by arriveBy (cancellation, bump or missed connection with no later flight to rebook onto, or a long delay). Ranking already counts it."
-          : "Trip home: risk.disruptPct is the chance of a cancellation, bump or missed connection.",
-        offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id) })),
+        window: {
+          leaveAfter: leg.earliestDepart,
+          mustLandBy: leg.mustArrive ?? leg.latestArrive,
+          aimToLandBy: leg.latestArrive,
+          note: `mustLandBy is ${LAND_BEFORE_MIN} minutes before the interview (fits = lands by it); landing by aimToLandBy (the night before) is better.`,
+        },
+        riskNote: "risk.disruptPct: estimated chance of a cancellation, bump or missed connection. highCancel names an airline that cancels unusually often. missesOptional lists dinners the flight would skip.",
+        offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id), missesOptional: missedOptional(o, leg).map((e) => e.start) })),
       };
     },
   }),

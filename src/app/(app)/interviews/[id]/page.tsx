@@ -187,8 +187,9 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
               {stop && (
                 <>
                   <p>
-                    <span className="block text-muted-foreground">Be in town by</span>
-                    {fmtDay(stop.arriveBy)} {fmtTime(stop.arriveBy)}
+                    <span className="block text-muted-foreground">Land by</span>
+                    {fmtDay(stop.mustArriveBy)} {fmtTime(stop.mustArriveBy)}
+                    {stop.arriveBy < stop.mustArriveBy && <span className="block text-muted-foreground">Ideally by {fmtDay(stop.arriveBy)} {fmtTime(stop.arriveBy)}</span>}
                   </p>
                   <p>
                     <span className="block text-muted-foreground">Free to leave</span>

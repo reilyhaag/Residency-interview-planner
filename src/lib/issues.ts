@@ -4,7 +4,7 @@
 // Interview dates are fixed: nothing here ever suggests moving one or leaving an interview early. Fixes are always
 // in the travel (an overnight flight, the next morning, another airport) or, for an optional dinner, skipping it.
 import { airportByCode } from "./geo";
-import { fitsWindow, flightClockMinutes, windowTooShort, type Leg, type Plan, type Stop } from "./itinerary";
+import { fitsWindow, windowTooShort, type Leg, type Plan } from "./itinerary";
 import type { Stay } from "./stays";
 
 export type Issue = {
@@ -39,28 +39,11 @@ const fmtTime = (local: string) => {
 };
 const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
-/**
- * A red-eye can save a leg between interviews on consecutive days (fly overnight, land the morning of the next
- * one), or one whose window already runs past midnight. Otherwise it's simply too tight.
- */
-function overnightPossible(leg: Leg, nextDay: string | undefined) {
-  const departDay = leg.earliestDepart.slice(0, 10);
-  if (leg.latestArrive.slice(0, 10) > departDay) return true;
-  return leg.from.kind === "stop" && leg.to.kind === "stop" && !!nextDay && nextDay > departDay;
-}
 
-const minutesBetween = (a: string, b: string) => (Date.parse(`${b}:00Z`) - Date.parse(`${a}:00Z`)) / 60000;
-
-/** Advice for a leg no flight fits, without touching interview dates. */
-function tooTightDetail(leg: Leg, fromStop: Stop | undefined, toStop: Stop | undefined, to: string) {
-  const base = `You're free at ${fmtTime(leg.earliestDepart)} and due at ${to} by ${fmtTime(leg.latestArrive)} local, and no flight is that fast.`;
-  const need = flightClockMinutes(leg);
-  // Skipping a dinner after the earlier interview may free enough time.
-  if (fromStop?.freeFromSkippingSocial && need != null && minutesBetween(fromStop.freeFromSkippingSocial, leg.latestArrive) >= need)
-    return `${base} Skipping the dinner afterwards (free at ${fmtTime(fromStop.freeFromSkippingSocial)}) leaves time for a flight.`;
-  // Arriving for the interview day itself, after missing a dinner the night before.
-  if (toStop?.firstKind === "social") return `${base} You could fly in overnight or the next morning and miss only the dinner at ${to}.`;
-  return `${base} Check the earliest departures and other nearby airports, or drive if it's close.`;
+/** Advice for a leg no flight fits even by the hard deadline, without touching interview dates. */
+function tooTightDetail(leg: Leg, to: string) {
+  const due = leg.mustArrive ?? leg.latestArrive;
+  return `You're free at ${fmtTime(leg.earliestDepart)} ${day(leg.earliestDepart.slice(0, 10))} and must land near ${to} by ${fmtTime(due)} ${day(due.slice(0, 10))}, and no flight is that fast. Check the earliest departures and other nearby airports, or drive if it's close.`;
 }
 
 export function findIssues(plan: Plan, labels: Map<string, string>, picks?: Picks): Issue[] {
@@ -84,20 +67,20 @@ export function findIssues(plan: Plan, labels: Map<string, string>, picks?: Pick
 
   for (const trip of plan.trips)
     for (const leg of trip.legs) {
+      if (leg.mode !== "fly") continue;
+      // Can't land by the night-before target: fine if a late or overnight flight still makes the hard deadline.
       if (!windowTooShort(leg)) continue;
+      const hardTooShort = windowTooShort({ ...leg, latestArrive: leg.mustArrive ?? leg.latestArrive });
       if (leg.from.kind === "stop" && leg.to.kind === "stop" && overlapping(leg.from.interviewId, leg.to.interviewId)) continue;
       const from = leg.from.kind === "stop" ? label(leg.from.interviewId, leg.fromLabel) : "Home";
       const to = leg.to.kind === "stop" ? label(leg.to.interviewId, leg.toLabel) : "home";
-      const fromStop = leg.from.kind === "stop" ? stopById.get(leg.from.interviewId) : undefined;
-      const toStop = leg.to.kind === "stop" ? stopById.get(leg.to.interviewId) : undefined;
-      const nextDay = toStop?.firstDate;
-      const red = overnightPossible(leg, nextDay);
+      const due = leg.mustArrive ?? leg.latestArrive;
       out.push({
-        kind: red ? "red-eye" : "too-tight",
+        kind: hardTooShort ? "too-tight" : "red-eye",
         title: `${from} → ${to}`,
-        detail: red
-          ? `Free ${fmtTime(leg.earliestDepart)} ${day(leg.earliestDepart.slice(0, 10))} and due at ${to} ${nextDay ? day(nextDay) : "the next morning"}. Only an overnight flight works; it lands around 6 am.`
-          : tooTightDetail(leg, fromStop, toStop, to),
+        detail: hardTooShort
+          ? tooTightDetail(leg, to)
+          : `Free ${fmtTime(leg.earliestDepart)} ${day(leg.earliestDepart.slice(0, 10))}: nothing lands at ${to} that night. A late or overnight flight still works if it lands by ${fmtTime(due)} ${day(due.slice(0, 10))}.`,
         href: `/trips/leg?key=${encodeURIComponent(leg.key)}`,
       });
     }
@@ -168,7 +151,7 @@ export function pickIssues(plan: Plan, picks: Picks): Issue[] {
         title: flightName(p.offer),
         detail: airportsMoved
           ? `This leg now flies ${leg.fromAirport} → ${leg.toAirport}.${booked ? " You've booked it, so check with the airline." : " Pick again."}`
-          : `It no longer fits the leg: leave after ${fmtTime(leg.earliestDepart)} ${day(leg.date)}, arrive by ${fmtTime(leg.latestArrive)}.${booked ? " You've booked it, so check with the airline." : " Pick again."}`,
+          : `It no longer fits the leg: leave after ${fmtTime(leg.earliestDepart)} ${day(leg.date)}, land by ${fmtTime(leg.mustArrive ?? leg.latestArrive)} ${day((leg.mustArrive ?? leg.latestArrive).slice(0, 10))}.${booked ? " You've booked it, so check with the airline." : " Pick again."}`,
         href: `/trips/leg?key=${encodeURIComponent(key)}`,
       });
   }
