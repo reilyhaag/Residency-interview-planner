@@ -285,32 +285,67 @@ export function HotelCard(p: CardProps<z.infer<typeof proposeHotelSchema>>) {
   );
 }
 
-const IMPORTANCE = { nice_to_have: "Nice to have", would_help: "Would help", important: "Important" } as const;
+type FeedbackArgs = z.infer<typeof confirmFeedbackSchema>;
+type FeedbackKey = Exclude<keyof FeedbackArgs, "page">;
+const FEEDBACK_FIELDS: { k: FeedbackKey; label: string; long?: boolean; options?: [string, string][] }[] = [
+  { k: "title", label: "Short name" },
+  { k: "type", label: "Kind", options: [["idea", "An idea or something new"], ["problem", "Something isn't working"], ["other", "Something else"]] },
+  { k: "summary", label: "What you'd like", long: true },
+  { k: "problem", label: "What's hard now", long: true },
+  { k: "situation", label: "When it comes up", long: true },
+  { k: "idealOutcome", label: "How it should work", long: true },
+  { k: "importance", label: "How much it would help", options: [["nice_to_have", "Nice to have"], ["would_help", "Would help"], ["important", "Important"]] },
+];
 
-export function FeedbackCard(p: CardProps<z.infer<typeof confirmFeedbackSchema>>) {
-  const a = p.args;
-  const row = (label: string, v?: string) =>
-    v ? (
-      <div>
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="whitespace-pre-line">{v}</p>
-      </div>
-    ) : null;
+/** The helper's write-up, every field editable before it's sent. */
+export function FeedbackCard(p: CardProps<FeedbackArgs>) {
+  const [edits, setEdits] = useState<Partial<FeedbackArgs>>({});
+  const v = { ...p.args, ...edits };
+  const editable = p.status === "executing";
   return (
     <Proposal
       {...p}
-      title={a.type === "problem" ? "Send this problem report?" : "Send this feedback?"}
+      title={v.type === "problem" ? "Send this problem report?" : "Send this feedback?"}
       applyLabel="Send"
-      ready={!!(a.title && a.summary && a.importance)}
-      apply={() => sendHelperFeedback({ ...a, title: a.title!, summary: a.summary! })}
+      ready={!!(v.title?.trim() && v.summary?.trim() && v.importance)}
+      apply={() => sendHelperFeedback({ ...v, title: v.title!, summary: v.summary! })}
     >
-      {a.title && <p className="font-medium">{a.title}</p>}
-      {row("The request", a.summary)}
-      {row("What's hard now", a.problem)}
-      {row("When it comes up", a.situation)}
-      {row("How it should work", a.idealOutcome)}
-      {a.importance && <Badge variant="outline">{IMPORTANCE[a.importance]}</Badge>}
-      <p className="text-xs text-muted-foreground">It goes to the people who build the app.</p>
+      {FEEDBACK_FIELDS.map(({ k, label, long, options }) => {
+        const value = (v[k] as string | undefined) ?? "";
+        if (!editable) {
+          if (!value) return null;
+          const shown = options?.find(([o]) => o === value)?.[1] ?? value;
+          return (
+            <div key={k}>
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="whitespace-pre-line">{shown}</p>
+            </div>
+          );
+        }
+        const id = `fb-${k}`;
+        const set = (x: string) => setEdits((e) => ({ ...e, [k]: x }));
+        return (
+          <div key={k} className="space-y-1">
+            <label htmlFor={id} className="block text-xs text-muted-foreground">
+              {label}
+            </label>
+            {options ? (
+              <select id={id} value={value} onChange={(e) => set(e.target.value)} className="h-9 w-full rounded-lg border bg-background px-2 text-sm">
+                {options.map(([o, l]) => (
+                  <option key={o} value={o}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            ) : long ? (
+              <textarea id={id} rows={2} value={value} onChange={(e) => set(e.target.value)} className="w-full rounded-lg border bg-background px-2 py-1.5 text-sm" />
+            ) : (
+              <input id={id} value={value} onChange={(e) => set(e.target.value)} className="h-9 w-full rounded-lg border bg-background px-2 text-sm" />
+            )}
+          </div>
+        );
+      })}
+      <p className="text-xs text-muted-foreground">It goes to the people who build the app. Change anything before you send it.</p>
     </Proposal>
   );
 }
