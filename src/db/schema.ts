@@ -258,3 +258,36 @@ export const agentThreads = pgTable(
   },
   (t) => [index("agent_threads_user_idx").on(t.userId, t.updatedAt)],
 );
+
+// ---------- Feedback about the app itself (same shape as doctor-tracker) ----------
+export const feedbackType = pgEnum("feedback_type", ["idea", "problem", "other"]);
+export const feedbackImportance = pgEnum("feedback_importance", ["nice_to_have", "would_help", "important"]);
+export const feedbackStatus = pgEnum("feedback_status", ["new", "planned", "done", "declined"]);
+
+/** A feature request or problem report about Interview Planner, from the Feedback page or worked out with the helper. */
+export const feedback = pgTable(
+  "feedback",
+  {
+    id: id(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    type: feedbackType("type").notNull().default("idea"),
+    title: text("title").notNull(),
+    /** What they want, in a sentence or two. */
+    summary: text("summary").notNull(),
+    /** What's hard or wrong today: the need behind the request. */
+    problem: text("problem"),
+    /** When it comes up: what they were doing, how often. */
+    situation: text("situation"),
+    /** How they'd like it to work, in their words. */
+    idealOutcome: text("ideal_outcome"),
+    importance: feedbackImportance("importance").notNull().default("would_help"),
+    /** The page they were on, e.g. "/trips/leg?key=…". */
+    page: text("page"),
+    source: text("source").notNull().default("form"), // "form" | "helper"
+    status: feedbackStatus("status").notNull().default("new"),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [index("feedback_user_id_idx").on(t.userId, t.createdAt), index("feedback_created_at_idx").on(t.createdAt)],
+);
+export type Feedback = typeof feedback.$inferSelect;

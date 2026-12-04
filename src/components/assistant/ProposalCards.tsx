@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { agentAddEvents, agentAddInterviews, agentApplyTripPlan, agentSetHomeBase, agentUpdateInterview, interviewNames, pickHotel } from "@/lib/actions";
-import type { proposeEventsSchema, proposeHomeBaseSchema, proposeHotelSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
+import { sendHelperFeedback } from "@/lib/feedback-actions";
+import type { confirmFeedbackSchema, proposeEventsSchema, proposeHomeBaseSchema, proposeHotelSchema, proposeInterviewsSchema, proposeInterviewUpdateSchema, proposeTripPlanSchema } from "@/lib/agent/frontend-tools";
 import { EVENT_LABEL, fmtDay, fmtTime, money } from "@/lib/format";
 import { usePendingAnswer } from "./pending-answer";
 
@@ -280,6 +281,36 @@ export function HotelCard(p: CardProps<z.infer<typeof proposeHotelSchema>>) {
       )}
       {a.why && <p>{a.why}</p>}
       {h?.provider === "sample" && <p className="text-xs text-status-warning-foreground">Sample hotel</p>}
+    </Proposal>
+  );
+}
+
+const IMPORTANCE = { nice_to_have: "Nice to have", would_help: "Would help", important: "Important" } as const;
+
+export function FeedbackCard(p: CardProps<z.infer<typeof confirmFeedbackSchema>>) {
+  const a = p.args;
+  const row = (label: string, v?: string) =>
+    v ? (
+      <div>
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="whitespace-pre-line">{v}</p>
+      </div>
+    ) : null;
+  return (
+    <Proposal
+      {...p}
+      title={a.type === "problem" ? "Send this problem report?" : "Send this feedback?"}
+      applyLabel="Send"
+      ready={!!(a.title && a.summary && a.importance)}
+      apply={() => sendHelperFeedback({ ...a, title: a.title!, summary: a.summary! })}
+    >
+      {a.title && <p className="font-medium">{a.title}</p>}
+      {row("The request", a.summary)}
+      {row("What's hard now", a.problem)}
+      {row("When it comes up", a.situation)}
+      {row("How it should work", a.idealOutcome)}
+      {a.importance && <Badge variant="outline">{IMPORTANCE[a.importance]}</Badge>}
+      <p className="text-xs text-muted-foreground">It goes to the people who build the app.</p>
     </Proposal>
   );
 }

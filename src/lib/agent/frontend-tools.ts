@@ -131,7 +131,20 @@ export const proposeHotelSchema = z.object({
     .describe("Exactly as search_hotels returned it"),
 });
 
+export const confirmFeedbackSchema = z.object({
+  type: z.enum(["idea", "problem", "other"]).describe('"problem" for something broken or confusing, otherwise "idea"'),
+  title: z.string().describe('A short plain name for the change, e.g. "Show lounge access at connections"'),
+  summary: z.string().describe("One or two sentences: what they want and why"),
+  problem: z.string().optional().describe("What's hard or wrong today, in their words"),
+  situation: z.string().optional().describe("When it comes up: what they were doing, how often"),
+  idealOutcome: z.string().optional().describe("How they'd like it to work"),
+  importance: z.enum(["nice_to_have", "would_help", "important"]),
+  page: z.string().optional().describe("The page they were on, from the context"),
+});
+
 export const FRONTEND_TOOLS = {
+  confirm_feedback:
+    "Show them a write-up of their idea or problem with the app, to send to the people who build it. Use it only after asking about it (see the feedback steps). They tap Send or Not now. The result says what they did.",
   propose_hotel: "Show a card proposing one hotel for a stay (from search_hotels). They tap Pick or Not now. They book it themselves.",
   propose_interviews:
     "Show a card to add one or more interviews (each with its events). Use programId from search_programs, or place from search_hospitals for anything not on the list. They tap Add or Not now; nothing is saved otherwise.",

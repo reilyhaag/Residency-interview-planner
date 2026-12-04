@@ -50,6 +50,13 @@
       "when": 1796195542089,
       "tag": "0006_paid_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796363916909,
+      "tag": "0007_feedback",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Building2, CalendarDays, ChevronDown, CreditCard, House, LayoutGrid, LogOut, Plane, Search } from "lucide-react";
+import { Building2, CalendarDays, ChevronDown, CreditCard, House, LayoutGrid, LogOut, MessageSquarePlus, Plane, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TILES = [
@@ -93,7 +93,15 @@ export function Sidebar({ email, homeLabel, nextUp, signOut }: { email: string; 
         </div>
       )}
 
-      <div className="mt-auto hidden items-center gap-2 md:flex">
+      <Link
+        href="/feedback"
+        className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-sidebar-accent md:mt-auto", active("/feedback") && "bg-sidebar-accent font-medium")}
+        aria-current={active("/feedback") ? "page" : undefined}
+      >
+        <MessageSquarePlus className="size-4 text-muted-foreground" aria-hidden /> Send feedback
+      </Link>
+
+      <div className="hidden items-center gap-2 md:flex">
         <div className="flex h-13 min-w-0 flex-1 items-center gap-2.5 rounded-2xl bg-primary px-3 text-primary-foreground">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-chart-1 text-xs font-semibold text-white">
             {email.slice(0, 2).toUpperCase()}

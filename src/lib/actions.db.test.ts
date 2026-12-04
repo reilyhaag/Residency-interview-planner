@@ -128,4 +128,22 @@ describe.skipIf(!base)("authorization (database)", () => {
     expect(await raw`select id from "user" where id = ${A.id}`).toHaveLength(0);
     expect(await raw`select id from interviews where user_id = ${A.id}`).toHaveLength(0);
   });
+  it("shows people only their own feedback, and lets only admins set its status", async () => {
+    const fb = await import("./feedback-actions");
+    const { listFeedback } = await import("./feedback");
+    // The test before may have removed someone.
+    for (const u of [A, B, ADMIN]) await raw`insert into "user" (id, email) values (${u.id}, ${u.email}) on conflict do nothing`;
+    who.current = A;
+    const { id } = await fb.sendHelperFeedback({ type: "idea", title: "Lounge access at connections", summary: "Show it", importance: "would_help" });
+    who.current = B;
+    const form = new FormData();
+    form.set("summary", "Dark mode please");
+    expect(await fb.sendFeedbackForm(null, form)).toMatchObject({ ok: true });
+    expect((await listFeedback(B)).map((f) => f.title)).toEqual(["Dark mode please"]);
+    await expect(fb.setFeedbackStatus(id, "planned")).rejects.toThrow();
+    expect((await listFeedback(ADMIN)).length).toBe(2);
+    who.current = ADMIN;
+    await fb.setFeedbackStatus(id, "planned");
+    expect((await listFeedback(A))[0].status).toBe("planned");
+  });
 });

@@ -17,13 +17,15 @@ import {
   openPageSchema,
   proposeEventsSchema,
   proposeFlightSchema,
+  confirmFeedbackSchema,
   proposeHomeBaseSchema,
   proposeHotelSchema,
   proposeInterviewsSchema,
   proposeInterviewUpdateSchema,
   proposeTripPlanSchema,
 } from "@/lib/agent/frontend-tools";
-import { EventsCard, HomeBaseCard, HotelCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
+import { ASK_EVENT } from "./AskButton";
+import { EventsCard, FeedbackCard, HomeBaseCard, HotelCard, InterviewsCard, InterviewUpdateCard, TripPlanCard } from "./ProposalCards";
 import { HELPER_ERROR_ACTION, HELPER_ERROR_TEXT, helperErrorCode, type HelperErrorCode } from "@/lib/agent/errors";
 import { IDLE_RESET_MS } from "@/lib/agent/transcript";
 import { pickFlight } from "@/lib/actions";
@@ -58,6 +60,7 @@ const STEP_LABEL: Record<string, string> = {
   web_search: "Searched the web",
   web_fetch: "Read a web page",
   open_page: "Opened a page",
+  list_my_feedback: "Checked your earlier feedback",
 };
 
 const SUGGESTIONS = [
@@ -172,6 +175,7 @@ function useTools(close: () => void) {
   useHumanInTheLoop({ name: "propose_interview_update", description: FRONTEND_TOOLS.propose_interview_update, parameters: proposeInterviewUpdateSchema, render: (p) => <InterviewUpdateCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "propose_trip_plan", description: FRONTEND_TOOLS.propose_trip_plan, parameters: proposeTripPlanSchema, render: (p) => <TripPlanCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "propose_home_base", description: FRONTEND_TOOLS.propose_home_base, parameters: proposeHomeBaseSchema, render: (p) => <HomeBaseCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
+  useHumanInTheLoop({ name: "confirm_feedback", description: FRONTEND_TOOLS.confirm_feedback, parameters: confirmFeedbackSchema, render: (p) => <FeedbackCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "propose_hotel", description: FRONTEND_TOOLS.propose_hotel, parameters: proposeHotelSchema, render: (p) => <HotelCard args={p.args as never} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useHumanInTheLoop({ name: "ask_choice", description: FRONTEND_TOOLS.ask_choice, parameters: askChoiceSchema, render: (p) => <ChoiceCard args={p.args} status={p.status} respond={p.respond} result={p.result} /> }, []);
   useFrontendTool(
@@ -287,6 +291,13 @@ function AssistantInner({ children }: { children: React.ReactNode }) {
     },
     [agent, copilotkit, fresh],
   );
+
+  // "Talk it through with the helper" buttons (AskButton) open the panel and send their message.
+  useEffect(() => {
+    const onAsk = (e: Event) => void send(String((e as CustomEvent<string>).detail ?? ""));
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, [send]);
 
   const toolMessages = useMemo(() => {
     const map = new Map<string, Extract<(typeof messages)[number], { role: "tool" }>>();

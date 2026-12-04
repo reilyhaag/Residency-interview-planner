@@ -10,6 +10,7 @@ import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
 import { daysBetween, rankOffers, windowTooShort } from "@/lib/itinerary";
 import { offerRisk, riskCost } from "@/lib/flights/risk";
+import { FEEDBACK_STATUS_LABELS, listFeedback } from "@/lib/feedback";
 import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
 import { LOUNGES_CHECKED, TERMS_CHECKED } from "@/lib/cards/catalog";
 import { localToInstant, tzForState } from "@/lib/timezones";
@@ -196,6 +197,17 @@ export const serverTools = [
         toAirport: a && fromLoc ? await groundOptions(fromLoc, a, { arrive: localToInstant(pick?.offer.departLocal ?? leg.earliestDepart, tzForState(stop(leg.from)?.state ?? a.state)) }) : null,
         fromAirport: b && toLoc ? await groundOptions(b, toLoc, { depart: localToInstant(pick?.offer.arriveLocal ?? leg.latestArrive, tzForState(stop(leg.to)?.state ?? b.state)) }) : null,
       };
+    },
+  }),
+  tool({
+    name: "list_my_feedback",
+    description:
+      "List the ideas and problem reports they've already sent about the app (newest first), with status. Check it before writing up new feedback, so you can point out a request they already sent instead of sending it twice.",
+    schema: z.object({}),
+    run: async (_, user) => {
+      const rows = await listFeedback({ id: user.userId, email: user.email }, { mine: true, limit: 20 });
+      if (!rows.length) return "They haven't sent any feedback yet.";
+      return rows.map((f) => ({ title: f.title, summary: f.summary, sent: f.createdAt.toISOString().slice(0, 10), status: FEEDBACK_STATUS_LABELS[f.status] }));
     },
   }),
   tool({
