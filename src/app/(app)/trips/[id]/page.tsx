@@ -95,7 +95,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{i.detail}</p>
-                {i.kind === "gap" && i.interviewId && <GapButton interviewId={i.interviewId} value={true} label="Stay on the road" className="mt-2" />}
+                {i.kind === "gap" && i.interviewId && <GapButton interviewId={i.interviewId} value={true} undo={null} label="Stay on the road" className="mt-2" />}
               </div>
             ))}
           </CardContent>
@@ -109,9 +109,9 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
             {gap.automatic ? " (automatic)" : ""}.
           </span>
           {gap.automatic ? (
-            <GapButton interviewId={gap.interviewId} value={!gap.stayOnRoad} label={gap.stayOnRoad ? "Go home instead" : "Stay on the road instead"} />
+            <GapButton interviewId={gap.interviewId} value={!gap.stayOnRoad} undo={null} label={gap.stayOnRoad ? "Go home instead" : "Stay on the road instead"} />
           ) : (
-            <GapButton interviewId={gap.interviewId} value={null} label="Back to automatic" />
+            <GapButton interviewId={gap.interviewId} value={null} undo={gap.stayOnRoad} label="Back to automatic" />
           )}
         </div>
       )}

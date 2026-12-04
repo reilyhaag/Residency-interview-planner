@@ -63,9 +63,9 @@ export default async function TripsPage() {
                   {gap.automatic ? " (automatic)" : ""}.
                 </span>
                 {gap.automatic ? (
-                  <GapButton interviewId={first.interviewId} value={!gap.stayOnRoad} label={gap.stayOnRoad ? "Go home instead" : "Stay on the road instead"} />
+                  <GapButton interviewId={first.interviewId} value={!gap.stayOnRoad} undo={null} label={gap.stayOnRoad ? "Go home instead" : "Stay on the road instead"} />
                 ) : (
-                  <GapButton interviewId={first.interviewId} value={null} label="Back to automatic" />
+                  <GapButton interviewId={first.interviewId} value={null} undo={gap.stayOnRoad} label="Back to automatic" />
                 )}
               </div>
             )}

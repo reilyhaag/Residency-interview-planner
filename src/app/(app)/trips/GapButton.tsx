@@ -7,7 +7,20 @@ import { Button } from "@/components/ui/button";
 import { setContinue } from "@/lib/actions";
 
 /** Changes whether they stay on the road before an interview, or go home in between. */
-export function GapButton({ interviewId, value, label, className }: { interviewId: string; value: boolean | null; label: string; className?: string }) {
+export function GapButton({
+  interviewId,
+  value,
+  label,
+  className,
+  undo,
+}: {
+  interviewId: string;
+  value: boolean | null;
+  label: string;
+  className?: string;
+  /** The setting before this change, so the toast can put it back. */
+  undo?: boolean | null;
+}) {
   const [pending, start] = useTransition();
   return (
     <Button
@@ -19,7 +32,19 @@ export function GapButton({ interviewId, value, label, className }: { interviewI
         start(async () => {
           try {
             await setContinue(interviewId, value);
-            toast.success("Trips updated");
+            toast.success(value === true ? "Staying on the road" : value === false ? "Going home in between" : "Back to automatic", {
+              action:
+                undo !== undefined
+                  ? {
+                      label: "Undo",
+                      onClick: () =>
+                        setContinue(interviewId, undo).then(
+                          () => toast.success("Undone"),
+                          () => toast.error("Couldn't undo. Please try again."),
+                        ),
+                    }
+                  : undefined,
+            });
           } catch {
             toast.error("That didn't save. Please try again.");
           }

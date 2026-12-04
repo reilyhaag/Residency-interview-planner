@@ -142,7 +142,7 @@ export default async function OverviewPage() {
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{i.detail}</p>
-                {i.kind === "gap" && i.interviewId && <GapButton interviewId={i.interviewId} value={true} label="Stay on the road" className="mt-2" />}
+                {i.kind === "gap" && i.interviewId && <GapButton interviewId={i.interviewId} value={true} undo={null} label="Stay on the road" className="mt-2" />}
               </div>
             ))}
           </div>
