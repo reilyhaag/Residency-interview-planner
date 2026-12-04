@@ -188,7 +188,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
           <p className="text-muted-foreground">Leave after</p>
           <p className="text-2xl font-light">{fmtTime(leg.earliestDepart)}</p>
           <p className="text-muted-foreground">
-            {fromStop ? `${fmtDay(leg.earliestDepart.slice(0, 10))}, after ${fromName}${fromStop.freeFromSkippingSocial && leg.earliestDepart === fromStop.freeFromSkippingSocial ? " (its dinner skipped)" : ""}, plus 2 h to the airport` : fmtDay(leg.earliestDepart)}
+            {fromStop ? `${fmtDay(leg.earliestDepart.slice(0, 10))}, after ${fromName}${fromStop.freeFromSkippingSocial && leg.earliestDepart === fromStop.freeFromSkippingSocial ? " (skipping its optional events)" : ""}, plus 2 h to the airport` : fmtDay(leg.earliestDepart)}
           </p>
         </div>
         <div>
@@ -300,7 +300,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     {o.fits &&
                       missedOptional(o, leg).map((e) => (
                         <Badge key={e.start} variant="warning">
-                          Misses the {e.kind === "social" ? "dinner" : "event"} {fmtDay(e.start.slice(0, 10))} {fmtTime(e.start.slice(11))}
+                          Misses the {e.kind === "social" ? "dinner" : e.kind === "tour" ? "tour" : e.kind === "second_look" ? "second look" : "event"} {fmtDay(e.start.slice(0, 10))} {fmtTime(e.start.slice(11))}
                         </Badge>
                       ))}
                     {(() => {

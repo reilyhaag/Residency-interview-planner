@@ -152,7 +152,7 @@ export const serverTools = [
           aimToLandBy: leg.latestArrive,
           note: `mustLandBy is ${LAND_BEFORE_MIN} minutes before the interview (fits = lands by it); landing by aimToLandBy (the night before) is better.`,
         },
-        riskNote: "risk.disruptPct: estimated chance of a cancellation, bump or missed connection. highCancel names an airline that cancels unusually often. missesOptional lists dinners the flight would skip.",
+        riskNote: "risk.disruptPct: estimated chance of a cancellation, bump or missed connection. highCancel names an airline that cancels unusually often. missesOptional lists optional events (dinners, tours, second looks) the flight would skip; only the interview is required.",
         offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id), missesOptional: missedOptional(o, leg).map((e) => e.start) })),
       };
     },

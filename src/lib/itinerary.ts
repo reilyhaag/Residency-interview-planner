@@ -154,7 +154,9 @@ export function addMinutes(local: string, minutes: number) {
 const dateOf = (local: string) => local.slice(0, 10);
 const timeOf = (local: string) => local.slice(11, 16);
 const at = (date: string, time: string) => `${date}T${time}`;
-const eventKey = (e: PlannerEvent) => e.date + (e.startTime ?? "00:00");
+/** When an event likely starts: its time, else 7 am for an interview, 6 pm for a dinner, 9 am otherwise. */
+const likelyStart = (e: PlannerEvent) => e.startTime || (e.kind === "interview" ? "07:00" : e.kind === "social" ? "18:00" : "09:00");
+const eventKey = (e: PlannerEvent) => e.date + likelyStart(e);
 
 /** In-person events in order. */
 export function inPersonEvents(i: Pick<PlannerInterview, "events">) {
@@ -181,20 +183,25 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
   const airport = airportByCode(i.airport)?.iata ?? (location ? (nearbyAirports(location, 1)[0]?.iata ?? null) : null);
   // Interview days usually wrap up mid-afternoon; allow two hours to get to the airport and through security.
   const endOf = (e: PlannerEvent) => at(e.date, e.endTime || (e.kind === "social" ? "21:00" : "16:00"));
-  const freeFrom = addMinutes(endOf(last), 120);
-  const core = events.filter((e) => e.kind !== "social");
-  const startOf = (e: PlannerEvent) => at(e.date, e.startTime || (e.kind === "interview" ? "07:00" : e.kind === "social" ? "18:00" : "09:00"));
-  // The event they must be there for: the earliest that isn't an optional dinner (a dinner only when that's all
-  // there is). Ordered by likely start, so an untimed tour or dinner doesn't jump ahead of a 7 am interview.
-  const required = [...(core.length ? core : events)].sort((x, y) => startOf(x).localeCompare(startOf(y)))[0];
+  const latestEnd = (es: PlannerEvent[]) => es.map(endOf).sort().at(-1)!;
+  const freeFrom = addMinutes(latestEnd(events), 120);
+  const startOf = (e: PlannerEvent) => at(e.date, likelyStart(e));
+  // What they must be there for: the interview. Tours, second looks and dinners are optional around it; with no
+  // interview, the first tour or second look, and a dinner only when that's all there is.
+  const interviews = events.filter((e) => e.kind === "interview");
+  const nonSocial = events.filter((e) => e.kind !== "social");
+  const core = interviews.length ? interviews : nonSocial;
+  const required = (core.length ? core : events)[0];
   const mustArriveTimed = required.kind === "interview" || !!required.startTime;
   // Land LAND_BEFORE_MIN before it; an untimed tour or second look: by 3 pm that day.
   const mustArriveBy = mustArriveTimed ? addMinutes(startOf(required), -LAND_BEFORE_MIN) : at(required.date, "15:00");
   // The target: the night before an interview day; otherwise the deadline itself. Dinners never set it.
   const arriveBy = required.kind === "interview" ? at(addDays(required.date, -1), "23:59") : mustArriveBy;
-  const optional = core.length ? events.filter((e) => e.kind === "social").map((e) => ({ kind: e.kind, start: startOf(e), end: endOf(e) })) : [];
-  const freeFromSkippingSocial = last.kind === "social" && core.length ? addMinutes(endOf(core.at(-1)!), 120) : null;
-  const startAt = at(first.date, first.startTime || (first.kind === "interview" ? "07:00" : first.kind === "social" ? "18:00" : "09:00"));
+  const optional = core.length ? events.filter((e) => !core.includes(e)).map((e) => ({ kind: e.kind, start: startOf(e), end: endOf(e) })) : [];
+  // Leaving once the required events are over, skipping optional ones after them.
+  const coreFree = core.length ? addMinutes(latestEnd(core), 120) : null;
+  const freeFromSkippingSocial = coreFree && coreFree < freeFrom ? coreFree : null;
+  const startAt = startOf(first);
   const endAt = events.map(endOf).sort().at(-1)!;
   const homeLoc = homeLocation(home);
   const drive = homeLoc && location ? driveBetween(home, homeLoc, location) : null;
