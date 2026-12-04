@@ -366,18 +366,20 @@ export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg:
 
 /**
  * Best offers first: ones that fit the window, then by a blend of price and time (an hour of travel is worth
- * about $40 to a busy applicant), nonstops nudged ahead, preferred airlines nudged ahead, avoided airlines last.
+ * about $40 to a busy applicant) plus the risk of being stranded, nonstops nudged ahead, preferred airlines nudged ahead, avoided airlines last.
  */
 export function rankOffers<T extends { price: number; durationMin: number; stops: number; airline: string; departLocal: string; arriveLocal: string }>(
   offers: T[],
   leg: Pick<Leg, "earliestDepart" | "latestArrive">,
   preferredAirlines: string[] = [],
   avoidedAirlines: string[] = [],
+  /** Dollars added for risk (see flights/risk.ts): cancellations, bumps and missed connections. */
+  extraCost: (o: T) => number = () => 0,
 ): (T & { fits: boolean; score: number })[] {
   return offers
     .map((o) => {
       const fits = fitsWindow(o, leg);
-      const score = o.price + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (avoidedAirlines.includes(o.airline) ? 5_000 : 0) + (fits ? 0 : 10_000);
+      const score = o.price + extraCost(o) + (o.durationMin / 60) * 40 + o.stops * 35 - (preferredAirlines.includes(o.airline) ? 40 : 0) + (avoidedAirlines.includes(o.airline) ? 5_000 : 0) + (fits ? 0 : 10_000);
       return { ...o, fits, score };
     })
     .sort((a, b) => a.score - b.score);

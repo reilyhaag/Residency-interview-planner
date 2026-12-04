@@ -9,6 +9,7 @@ import { airportByCode, distanceKm } from "@/lib/geo";
 import { UsageLimitError } from "@/lib/usage";
 import { findIssues } from "@/lib/issues";
 import { daysBetween, rankOffers, windowTooShort } from "@/lib/itinerary";
+import { offerRisk, riskCost } from "@/lib/flights/risk";
 import { bestAboveLimit, loungeMap, recommendCards } from "@/lib/cards/recommend";
 import { LOUNGES_CHECKED, TERMS_CHECKED } from "@/lib/cards/catalog";
 import { localToInstant, tzForState } from "@/lib/timezones";
@@ -138,11 +139,16 @@ export const serverTools = [
         if (e instanceof UsageLimitError) return "Today's limit of new flight searches is used up. Searches already run still work; say so and suggest the Google Flights links on the leg page.";
         throw e;
       }
-      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines).slice(0, 8);
+      const deadline = leg.to.kind === "stop" ? leg.latestArrive : null;
+      const risks = new Map(result.offers.map((o) => [o.id, offerRisk(o, result.offers, deadline)]));
+      const ranked = rankOffers(result.offers, leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!)).slice(0, 8);
       return {
         sampleFares: result.sample,
         window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
-        offers: ranked.map(({ score: _s, ...o }) => o),
+        riskNote: deadline
+          ? "risk.missPct: estimated chance of missing the interview (cancellation, bump or missed connection with no later flight to rebook onto, or a long delay). Ranking already counts it."
+          : "Trip home: risk.disruptPct is the chance of a cancellation, bump or missed connection.",
+        offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id) })),
       };
     },
   }),

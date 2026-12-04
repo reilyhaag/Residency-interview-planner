@@ -20,6 +20,7 @@ import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls } from "./FlightButtons";
 import { BookedFlightForm } from "./BookedFlightForm";
 import { PaidPrice } from "@/components/PaidPrice";
+import { BUMP_TIPS, CARRIER_STATS_PERIOD, CARRIER_STATS_SOURCE, offerRisk, RISK_LABEL, riskCost, type OfferRisk } from "@/lib/flights/risk";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
 const GROUND_LABEL = { drive: "Drive", transit: "Transit", rideshare: "Rideshare" } as const;
@@ -94,7 +95,12 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
     }
   }
   const inFilter = (o: { from: string; to: string }) => (!fromFilter || o.from === fromFilter) && (!toFilter || o.to === toFilter);
-  const ranked = result ? rankOffers(result.offers.filter(inFilter), leg, s.profile.preferredAirlines, s.profile.avoidedAirlines) : [];
+  // Heading to an interview, a stranding means a missed interview; heading home, it's a late night.
+  const deadline = leg.to.kind === "stop" ? leg.latestArrive : null;
+  const risks = new Map<string, OfferRisk>((result?.offers ?? []).map((o) => [o.id, offerRisk(o, result!.offers, deadline)]));
+  const ranked = result
+    ? rankOffers(result.offers.filter(inFilter), leg, s.profile.preferredAirlines, s.profile.avoidedAirlines, (o) => riskCost(risks.get(o.id)!))
+    : [];
   const fitting = ranked.filter((o) => o.fits);
   const shown = sp.all ? ranked : fitting.length ? fitting : ranked.slice(0, 8);
   const hidden = ranked.length - shown.length;
@@ -272,11 +278,33 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     {!o.fits && <Badge variant="warning">Outside window</Badge>}
                     {s.profile.preferredAirlines.includes(o.airline) && <Badge variant="info">Preferred</Badge>}
                     {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
+                    {(() => {
+                      const r = risks.get(o.id);
+                      if (!r || r.level === "low") return null;
+                      return (
+                        <Badge variant={r.level === "high" ? "danger" : "warning"} title={r.reasons.join(". ")}>
+                          {RISK_LABEL[r.level]}
+                        </Badge>
+                      );
+                    })()}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {o.airlineName} · {o.segments.map((x) => x.flightNumber).join(" + ")} · {o.stops ? `${o.stops} stop (${o.segments.slice(0, -1).map((x) => x.to).join(", ")})` : "nonstop"} · {formatDuration(o.durationMin)}
                     {o.checkedBagsIncluded ? ` · ${o.checkedBagsIncluded} bag included` : ""}
                   </p>
+                  {(() => {
+                    const r = risks.get(o.id);
+                    if (!r) return null;
+                    return (
+                      <p className="text-xs text-muted-foreground">
+                        {deadline
+                          ? `~${r.missPct < 0.1 ? "<0.1" : r.missPct}% chance of missing the interview · ${r.backups ? `${r.backups} later ${o.airlineName} flight${r.backups === 1 ? "" : "s"} to fall back on` : "no later flight to fall back on"}`
+                          : `~${r.disruptPct}% chance of a cancellation, bump or missed connection`}
+                        {r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).length > 0 &&
+                          ` · ${r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).join(" · ")}`}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <span className="text-xl font-light tabular-nums">{money(o.price)}</span>
                 <PickButton legKey={leg.key} offer={o} current={pick?.offer.id === o.id} />
@@ -295,6 +323,25 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
         </Card>
 
         <aside className="min-w-0 flex-[1_1_20rem] space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="font-medium">Getting bumped or stranded</CardTitle>
+              <CardDescription>
+                Involuntary bumps are rare (well under 1 in 10,000 passengers). Cancellations and missed connections are what strand people, so the
+                ranking counts all three, and how many later flights you could be rebooked on.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <ul className="list-disc space-y-1.5 pl-4">
+                {BUMP_TIPS.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                Airline rates: {CARRIER_STATS_SOURCE}, {CARRIER_STATS_PERIOD}. Connection and rebooking odds are estimates.
+              </p>
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader>
               <CardTitle className="font-medium">Getting to and from the airport</CardTitle>

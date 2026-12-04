@@ -13,6 +13,8 @@ type SerpLeg = {
   airline: string;
   flight_number: string; // "UA 1234"
   travel_class?: string;
+  airplane?: string;
+  often_delayed_by_over_30_min?: boolean;
 };
 type SerpOption = { flights: SerpLeg[]; layovers?: { duration: number; id: string }[]; total_duration: number; price?: number; type?: string };
 type SerpResponse = { best_flights?: SerpOption[]; other_flights?: SerpOption[]; error?: string };
@@ -32,6 +34,8 @@ export function toOffer(o: SerpOption, cabin: string, i: number): FlightOffer | 
     departLocal: local(f.departure_airport.time),
     arriveLocal: local(f.arrival_airport.time),
     durationMin: f.duration,
+    ...(f.airplane ? { aircraft: f.airplane } : {}),
+    ...(f.often_delayed_by_over_30_min ? { oftenDelayed: true } : {}),
   }));
   const first = segments[0];
   const last = segments.at(-1)!;

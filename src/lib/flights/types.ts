@@ -11,6 +11,10 @@ export type FlightSegment = {
   departLocal: string;
   arriveLocal: string;
   durationMin: number;
+  /** Aircraft type, e.g. "Embraer 175" (regional jets cancel more often). */
+  aircraft?: string;
+  /** Google Flights flags flights that are often delayed by 30+ minutes. */
+  oftenDelayed?: boolean;
 };
 
 export type FlightOffer = {
