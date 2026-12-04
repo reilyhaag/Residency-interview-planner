@@ -146,7 +146,7 @@ export const serverTools = [
         sampleFares: result.sample,
         window: { leaveAfter: leg.earliestDepart, arriveBy: leg.latestArrive },
         riskNote: deadline
-          ? "risk.missPct: estimated chance of missing the interview (cancellation, bump or missed connection with no later flight to rebook onto, or a long delay). Ranking already counts it."
+          ? "risk.missPct: estimated chance of not arriving by arriveBy (cancellation, bump or missed connection with no later flight to rebook onto, or a long delay). Ranking already counts it."
           : "Trip home: risk.disruptPct is the chance of a cancellation, bump or missed connection.",
         offers: ranked.map(({ score: _s, ...o }) => ({ ...o, risk: risks.get(o.id) })),
       };

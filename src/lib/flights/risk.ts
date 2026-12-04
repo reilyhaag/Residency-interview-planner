@@ -82,12 +82,16 @@ export type OfferRisk = {
   missPct: number;
   /** Later flights on the same airline from the same airport that still arrive in time: what they'd be rebooked on. */
   backups: number;
+  /** Later flights on other airlines (or from nearby airports) that still arrive in time: a new ticket, at a price. */
+  otherBackups: number;
   level: "low" | "medium" | "high";
   reasons: string[];
 };
 
 /** Chance a rebooking falls through on each later flight (full, or the same weather), so more backups help less and less. */
 const BACKUP_FAILS = 0.55;
+/** Other airlines won't rebook you for free, and their last-minute seats are scarce: each one helps much less. */
+const OTHER_FAILS = 0.85;
 
 /**
  * Risk for one itinerary. `others` are the rest of the search's results (for backups); `deadline` is when they
@@ -120,20 +124,22 @@ export function offerRisk(
   if (segs.some((x) => x.oftenDelayed)) reasons.push("Google flags a flight here as often delayed 30+ minutes");
   const disrupt = 1 - ok;
 
-  const backups = others.filter((x) => x !== o && x.airline === o.airline && x.from === o.from && x.departLocal > o.departLocal && (!deadline || x.arriveLocal <= deadline)).length;
+  const later = others.filter((x) => x !== o && x.departLocal > o.departLocal && (!deadline || x.arriveLocal <= deadline));
+  const backups = later.filter((x) => x.airline === o.airline && x.from === o.from).length;
+  const otherBackups = Math.min(5, later.length - backups);
 
   let miss = 0;
   if (deadline) {
     const slack = minutes(o.arriveLocal, deadline);
     const late = lateChance(slack, statsFor(o.airline).onTimePct) * (segs.some((x) => x.oftenDelayed) ? 1.6 : 1);
-    miss = disrupt * BACKUP_FAILS ** backups + late * (1 - disrupt);
+    miss = disrupt * BACKUP_FAILS ** backups * OTHER_FAILS ** otherBackups + late * (1 - disrupt);
     if (backups === 0) reasons.push(`Last ${o.airline} flight that gets there in time: nothing to rebook onto`);
     else if (backups === 1) reasons.push("Only one later flight to rebook onto");
-    if (slack < 90 && Number.isFinite(slack)) reasons.push(`Lands ${Math.round(slack)} minutes before you need to be there`);
+    if (slack >= 0 && slack < 90) reasons.push(`Lands ${Math.round(slack)} minutes before you need to be there`);
   }
   const level = deadline ? (miss >= 0.03 ? "high" : miss >= 0.012 ? "medium" : "low") : disrupt >= 0.08 ? "high" : disrupt >= 0.04 ? "medium" : "low";
   const pct = (x: number) => Math.round(x * 1000) / 10;
-  return { disruptPct: pct(disrupt), missPct: pct(miss), backups, level, reasons };
+  return { disruptPct: pct(disrupt), missPct: pct(miss), backups, otherBackups, level, reasons };
 }
 
 /** Dollars of risk for ranking: missing an interview costs far more than the fare; a disruption costs an evening. */

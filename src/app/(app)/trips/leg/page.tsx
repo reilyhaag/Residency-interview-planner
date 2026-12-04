@@ -280,7 +280,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                     {s.profile.avoidedAirlines.includes(o.airline) && <Badge variant="quiet">Avoiding</Badge>}
                     {(() => {
                       const r = risks.get(o.id);
-                      if (!r || r.level === "low") return null;
+                      if (!r || r.level === "low" || !o.fits) return null;
                       return (
                         <Badge variant={r.level === "high" ? "danger" : "warning"} title={r.reasons.join(". ")}>
                           {RISK_LABEL[r.level]}
@@ -294,11 +294,11 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                   </p>
                   {(() => {
                     const r = risks.get(o.id);
-                    if (!r) return null;
+                    if (!r || !o.fits) return null;
                     return (
                       <p className="text-xs text-muted-foreground">
                         {deadline
-                          ? `~${r.missPct < 0.1 ? "<0.1" : r.missPct}% chance of missing the interview · ${r.backups ? `${r.backups} later ${o.airlineName} flight${r.backups === 1 ? "" : "s"} to fall back on` : "no later flight to fall back on"}`
+                          ? `~${r.missPct < 0.1 ? "<0.1" : r.missPct}% chance of not getting there in time · ${r.backups ? `${r.backups} later ${o.airlineName} flight${r.backups === 1 ? "" : "s"} to fall back on` : "no later flight to fall back on"}`
                           : `~${r.disruptPct}% chance of a cancellation, bump or missed connection`}
                         {r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).length > 0 &&
                           ` · ${r.reasons.filter((x) => !/later flight|Last .* flight/.test(x)).join(" · ")}`}
