@@ -129,7 +129,7 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
   await resolveLocations(rows);
   const planned = rows.map(toPlanner);
   const home: Home = { ...homeOf(profile), road: await roadLookup(homeOf(profile), planned) };
-  const plan = planTrips(planned, home);
+  const plan = planTrips(planned, home, new Set(picks.map((p) => p.legKey)));
   const flightPicks = new Map(picks.map((p) => [p.legKey, p]));
   const fareQuotes = await searchedFares(plan, flightPicks);
   return {

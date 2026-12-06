@@ -218,6 +218,23 @@ describe("drives in the middle of a flown trip", () => {
   });
 });
 
+describe("following the flights they picked", () => {
+  it("keeps two interviews on one trip when they've picked a flight between them, even if the times look like they overlap", () => {
+    const ivs = [iv("stanford", "2027-02-27", STANFORD, { events: [day("2027-02-27", { endTime: "18:00" })] }), iv("columbia", "2027-02-27", COLUMBIA, { events: [day("2027-02-27", { startTime: "17:00", endTime: "20:00" })] })];
+    expect(planTrips(ivs, home).conflicts).toHaveLength(1);
+    const plan = planTrips(ivs, home, new Set(["stanford>columbia"]));
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.trips).toHaveLength(1);
+    expect(plan.trips[0].legs.map((l) => l.key)).toContain("stanford>columbia");
+  });
+  it("keeps them on one trip across free days too, unless they chose to go home", () => {
+    const ivs = [iv("stanford", "2027-02-25", STANFORD), iv("columbia", "2027-02-28", COLUMBIA)];
+    expect(planTrips(ivs, home).trips).toHaveLength(2);
+    expect(planTrips(ivs, home, new Set(["stanford>columbia"])).trips).toHaveLength(1);
+    expect(planTrips([ivs[0], { ...ivs[1], continueFromPrevious: false }], home, new Set(["stanford>columbia"])).trips).toHaveLength(2);
+  });
+});
+
 describe("flying home before an interview near home", () => {
   it("flies home the evening of the away interview when one near home is the next morning", () => {
     const UTAH = { lat: 40.7608, lng: -111.891 };

@@ -243,7 +243,12 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
 /** The earliest they can leave a stop on a day: skipping optional events after the interview when that's the same day. */
 const leaveAt = (s: Stop, date: string) => (s.freeFromSkippingSocial && dateOf(s.freeFromSkippingSocial) === date ? s.freeFromSkippingSocial : s.freeFrom);
 
-export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
+/**
+ * `pickedLegs`: keys of legs they've picked a flight for. A flight picked straight from one interview to the next
+ * keeps the two on one trip (unless they said to go home in between), even when the times look like they overlap:
+ * they've found a way to make both.
+ */
+export function planTrips(interviews: PlannerInterview[], home: Home, pickedLegs: Set<string> = new Set()): Plan {
   const list = travelInterviews(interviews);
   const homeLoc = homeLocation(home);
   const homeAirport = airportByCode(home.airport)?.iata ?? null;
@@ -258,7 +263,9 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
   const conflicts: Conflict[] = [];
   const all = list.map((iv) => toStop(iv, home));
   all.forEach((s, n) => {
-    for (const prev of all.slice(0, n)) if (s.startAt < prev.endAt && prev.startAt < s.endAt) conflicts.push({ a: prev.interviewId, b: s.interviewId, date: s.firstDate });
+    for (const prev of all.slice(0, n))
+      if (s.startAt < prev.endAt && prev.startAt < s.endAt && !pickedLegs.has(`${prev.interviewId}>${s.interviewId}`))
+        conflicts.push({ a: prev.interviewId, b: s.interviewId, date: s.firstDate });
   });
   const conflicting = (a: Stop, b: Stop) => conflicts.some((c) => (c.a === a.interviewId && c.b === b.interviewId) || (c.a === b.interviewId && c.b === a.interviewId));
   list.forEach((iv, n) => {
@@ -277,7 +284,9 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     const automatic = iv.continueFromPrevious == null;
     // Driving distance from home either side: nothing to chain, they sleep at home.
     // Overlapping interviews never chain: there's no leg that gets them from one to the other.
-    const stay = !s.drivable && !prev.drivable && !conflicting(prev, s) && (automatic ? freeDays === 0 : !!iv.continueFromPrevious);
+    const flownBetween = pickedLegs.has(`${prev.interviewId}>${s.interviewId}`);
+    const stay =
+      !s.drivable && !prev.drivable && !conflicting(prev, s) && (automatic ? freeDays === 0 || flownBetween : !!iv.continueFromPrevious);
     if (n > 0 && daysBetween(prev.lastDate, s.firstDate) >= 1) gaps.push({ interviewId: iv.id, freeDays, stayOnRoad: stay, automatic });
     if (stay) g.push(s);
     else groups.push([s]);
