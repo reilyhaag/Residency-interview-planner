@@ -169,9 +169,9 @@ export const serverTools = [
   tool({
     name: "search_hotels",
     description:
-      "Hotel nights the trips need (stay key, check-in/out, nights) and hotels near the interview for one of them: price per night and total, distance in miles, stars, rating. Pass stay_key from a previous call, or omit it to list the stays. Pass a hotel to propose_hotel exactly as returned.",
-    schema: z.object({ stay_key: z.string().optional() }),
-    run: async ({ stay_key }, user) => {
+      "Hotel nights the trips need (stay key, check-in/out, nights) and hotels near the interview for one of them: price per night and total, distance in miles, stars, rating. Pass stay_key from a previous call, or omit it to list the stays. Pass name to find a specific hotel by name in that city. Pass a hotel to propose_hotel exactly as returned.",
+    schema: z.object({ stay_key: z.string().optional(), name: z.string().optional().describe("A hotel's name, e.g. Hotel Nikko") }),
+    run: async ({ stay_key, name }, user) => {
       const s = await getSeasonPlan(user.userId);
       const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
       if (!stay_key)
@@ -182,12 +182,12 @@ export const serverTools = [
       const place = row.interview.address || [row.program.hospital ?? row.program.name, row.program.city, row.program.state].filter(Boolean).join(", ");
       let result;
       try {
-        result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut }, user.userId);
+        result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut, name, city: [row.program.city, row.program.state].filter(Boolean).join(", ") }, user.userId);
       } catch (e) {
         if (e instanceof UsageLimitError) return "Today's limit of new hotel searches is used up. Say so; searches already run still work.";
         throw e;
       }
-      return { stay: { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, nights: stay.nights, near: place }, sample: result.sample, hotels: rankHotels(result.hotels).slice(0, 8) };
+      return { stay: { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, nights: stay.nights, near: place }, sample: result.sample, hotels: (name ? result.hotels : rankHotels(result.hotels)).slice(0, 8) };
     },
   }),
   tool({

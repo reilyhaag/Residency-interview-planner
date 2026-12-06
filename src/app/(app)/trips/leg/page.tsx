@@ -11,13 +11,13 @@ import { searchFlights } from "@/lib/flights";
 import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
 import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/maps";
 import { airportByCode, nearbyAirports } from "@/lib/geo";
-import { addMinutes, flightClockMinutes, LAND_BEFORE_MIN, missedOptional, pickProblem, rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
+import { addDays, addMinutes, daysBetween, flightClockMinutes, landingSlack, LAND_BEFORE_MIN, missedOptional, pickProblem, rankOffers, windowTooShort, type Stop } from "@/lib/itinerary";
 import { localToInstant, tzForState } from "@/lib/timezones";
 import { AIRLINE_NAME, LOUNGE_SITES, NETWORK_LABEL, reachable, reachNote } from "@/lib/cards/catalog";
 import { fmtDay, fmtTime, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { UsageLimitError } from "@/lib/usage";
-import { PickButton, PickControls } from "./FlightButtons";
+import { PickButton, PickControls, RiskButton } from "./FlightButtons";
 import { BookedFlightForm } from "./BookedFlightForm";
 import { PaidPrice } from "@/components/PaidPrice";
 import { BUMP_TIPS, CARRIER_STATS_PERIOD, CARRIER_STATS_SOURCE, offerRisk, riskCost, type OfferRisk } from "@/lib/flights/risk";
@@ -53,7 +53,7 @@ function GroundCard({ title, options }: { title: string; options: GroundOption[]
   );
 }
 
-export default async function LegPage({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string; all?: string }> }) {
+export default async function LegPage({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string; all?: string; date?: string }> }) {
   const sp = await searchParams;
   const user = await requireUser();
   const s = await getSeasonPlan(user.id);
@@ -75,6 +75,9 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const chosen = (code: string | undefined, near: { iata: string }[]) => (code && near.some((a) => a.iata === code.toUpperCase()) ? code.toUpperCase() : null);
   const fromFilter = chosen(sp.from, nearOrigin);
   const toFilter = chosen(sp.to, nearDest);
+  // Search another day (up to two either side), e.g. to fly home the evening before.
+  const offset = (d: string) => daysBetween(leg.date, d);
+  const day = sp.date && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) && Math.abs(offset(sp.date)) <= 2 ? sp.date : leg.date;
   const pickNow = s.picks.get(leg.key);
   // For the ground options and the map: the filtered airport, else the picked flight's, else the nearest.
   const origin = airportByCode(fromFilter ?? pickNow?.offer.from ?? leg.fromAirport)!;
@@ -84,7 +87,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   let error: "failed" | "limit" | null = null;
   try {
     result = await searchFlights(
-      { from: nearOrigin.map((a) => a.iata).join(","), to: nearDest.map((a) => a.iata).join(","), date: leg.date, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops },
+      { from: nearOrigin.map((a) => a.iata).join(","), to: nearDest.map((a) => a.iata).join(","), date: day, cabin: s.profile.cabin as "economy", maxStops: s.profile.maxStops },
       user.id,
     );
   } catch (e) {
@@ -112,6 +115,12 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   const hidden = ranked.length - shown.length;
   const countAt = (which: "from" | "to", code: string) => (result?.offers ?? []).filter((o) => o[which] === code).length;
   const pick = s.picks.get(leg.key);
+  const pickIssue = pick ? pickProblem(pick.offer, leg, fromStop) : null;
+  const slackMin = (p: { offer: { arriveLocal: string } }, l: typeof leg) => landingSlack(p.offer, l);
+  const slack = pick ? slackMin(pick, leg) : null;
+  // The least time between landing and an interview across every picked flight this season.
+  const slacks = s.legs.flatMap((l) => (s.picks.get(l.key) ? [slackMin(s.picks.get(l.key)!, l)] : [])).filter((x): x is number => x != null);
+  const tightest = slack != null && slacks.length > 1 && slack <= Math.min(...slacks);
   const due = leg.mustArrive ?? leg.latestArrive;
   // Too tight: nothing makes even the hard deadline. Overnight: nothing lands by the night-before target.
   const tight = leg.mode === "fly" && windowTooShort({ ...leg, latestArrive: due });
@@ -158,7 +167,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
   // Filter chips: "Any" or one airport at that end; the other end's filter and "show all" carry over.
   const airportChip = (code: string | null, which: "from" | "to") => {
     const next = { from: which === "from" ? code : fromFilter, to: which === "to" ? code : toFilter };
-    const q = new URLSearchParams({ key: leg.key, ...(next.from ? { from: next.from } : {}), ...(next.to ? { to: next.to } : {}), ...(sp.all ? { all: "1" } : {}) });
+    const q = new URLSearchParams({ key: leg.key, ...(next.from ? { from: next.from } : {}), ...(next.to ? { to: next.to } : {}), ...(sp.all ? { all: "1" } : {}), ...(day !== leg.date ? { date: day } : {}) });
     const selected = (which === "from" ? fromFilter : toFilter) === code;
     const n = code ? countAt(which, code) : null;
     return (
@@ -205,7 +214,9 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               ? !toStop.mustArriveTimed
                 ? `${fmtDay(due.slice(0, 10))}: ${toName}'s ${toStop.mustArriveFor === "tour" ? "tour" : "first event"} has no time yet`
                 : `${fmtDay(due.slice(0, 10))}, ${LAND_BEFORE_MIN} min before ${toName}'s ${({ interview: "interview", social: "dinner", tour: "tour", second_look: "second look", other: "first event" } as const)[toStop.mustArriveFor]}`
-              : "Home the same day"}
+              : leg.homeFor
+                ? `${fmtDay(due.slice(0, 10))}, in time to drive to ${labels.get(leg.homeFor)}`
+                : "Home the same day"}
           </p>
         </div>
         {tight && (
@@ -250,6 +261,23 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               </p>
             </div>
             <PickControls legKey={leg.key} booked={pick.status === "booked"} />
+            {pickIssue && (
+              <div className={cn("flex basis-full flex-wrap items-center gap-3 rounded-2xl p-3 text-sm", pick.riskAccepted ? "bg-muted" : "bg-status-warning/50 text-status-warning-foreground")}>
+                <span className="flex-1">
+                  {pickIssue.kind === "late"
+                    ? slack != null && slack > 0
+                      ? `Lands ${slack} min before ${toName}'s ${toStop?.mustArriveFor === "interview" ? "interview" : "first event"} starts, under the ${LAND_BEFORE_MIN} min the plan allows.`
+                      : `Lands after ${fmtTime(pickIssue.by)}, the time the plan needs you there by.`
+                    : `Leaves before ${fromName} is over (about ${fmtTime(pickIssue.until)}).`}
+                  {pick.riskAccepted ? " You're taking it anyway, so it isn't flagged." : " If it's the only way to make both, you can keep it."}
+                  {tightest && " The tightest turnaround of your season."}
+                  {fitting.length > 0
+                    ? ` ${fitting.length} flight${fitting.length > 1 ? "s" : ""} in this search ${fitting.length > 1 ? "make" : "makes"} it with time to spare: see below.`
+                    : " Nothing in this search does better; check other days and airports above."}
+                </span>
+                <RiskButton legKey={leg.key} accepted={pick.riskAccepted} />
+              </div>
+            )}
             <div className="basis-full">
               <PaidPrice kind="flight" pickKey={leg.key} paid={pick.paidPrice} quoted={pick.offer.price} />
             </div>
@@ -267,13 +295,29 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
               {!sp.all && fitting.length > 0 ? " that make it" : ""}
             </CardTitle>
             <CardDescription className="flex flex-wrap items-center gap-2">
+              <span className="flex w-full flex-wrap items-center gap-2">
+                {[-1, 0, 1].map((n) => {
+                  const d = addDays(leg.date, n);
+                  const q = new URLSearchParams({ key: leg.key, ...(fromFilter ? { from: fromFilter } : {}), ...(toFilter ? { to: toFilter } : {}), ...(n ? { date: d } : {}) });
+                  return (
+                    <Link
+                      key={n}
+                      href={`/trips/leg?${q}`}
+                      className={cn("rounded-full border px-3 py-1 text-sm", d === day ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted")}
+                      aria-current={d === day ? "true" : undefined}
+                    >
+                      {fmtDay(d)}
+                    </Link>
+                  );
+                })}
+              </span>
               From {airportChip(null, "from")}
               {nearOrigin.map((a) => airportChip(a.iata, "from"))} to {airportChip(null, "to")}
               {nearDest.map((a) => airportChip(a.iata, "to"))}
             </CardDescription>
             <CardAction>
               <Link
-                href={`/trips/leg?${new URLSearchParams({ key: leg.key, ...(fromFilter ? { from: fromFilter } : {}), ...(toFilter ? { to: toFilter } : {}), ...(sp.all ? {} : { all: "1" }) })}`}
+                href={`/trips/leg?${new URLSearchParams({ key: leg.key, ...(fromFilter ? { from: fromFilter } : {}), ...(toFilter ? { to: toFilter } : {}), ...(sp.all ? {} : { all: "1" }), ...(day !== leg.date ? { date: day } : {}) })}`}
                 className="text-sm underline"
               >
                 {sp.all ? "Only ones that make it" : hidden > 0 ? `Show all (${hidden} more that land late or leave mid-interview)` : "Show all"}

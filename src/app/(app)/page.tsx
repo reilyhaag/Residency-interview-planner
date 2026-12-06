@@ -175,7 +175,7 @@ export default async function OverviewPage() {
                 const fl = t.legs.filter((l) => l.mode === "fly");
                 const done = fl.filter((l) => s.picks.has(l.key)).length;
                 const c = costOf(s, t.index);
-                const tight = t.legs.some((l) => legNeedsLook(l, t.stops, s.picks.get(l.key)?.offer));
+                const tight = t.legs.some((l) => legNeedsLook(l, t.stops, s.picks.get(l.key)));
                 return (
                   <tr key={t.index} className="relative cursor-pointer border-t hover:bg-muted/50 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
                     <td className="px-5 py-3 whitespace-nowrap">{fmtRange(t.start, t.end)}</td>
@@ -194,7 +194,7 @@ export default async function OverviewPage() {
                       {c.total ? `~${money(c.total)}${c.estimated ? " est." : ""}` : "—"}
                       {c.hotels > 0 && (
                         <span className="block text-xs text-muted-foreground">
-                          {money(c.airfare)} air + {money(c.hotels)} hotels
+                          {money(c.airfare)} air + {money(c.hotels)} hotels{c.cars ? ` + ${money(c.cars)} car` : ""}
                         </span>
                       )}
                     </td>

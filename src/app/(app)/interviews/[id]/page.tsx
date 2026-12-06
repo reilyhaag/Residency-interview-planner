@@ -163,6 +163,15 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                     <option value="home">Go home in between</option>
                   </Select>
                 </Field>
+                {stop?.drivable && (
+                  <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                    <input type="checkbox" name="hotelNightBefore" defaultChecked={interview.hotelNightBefore} className="mt-1 size-4" />
+                    <span>
+                      Stay nearby the night before
+                      <span className="block text-muted-foreground">You&apos;ll still drive there and back; this adds one hotel night to pick, for an early start.</span>
+                    </span>
+                  </label>
+                )}
                 <div className="sm:col-span-2">
                   <Field label="Notes">
                     <Textarea name="notes" defaultValue={interview.notes ?? ""} placeholder="Coordinator, dress code, what to bring" />

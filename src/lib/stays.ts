@@ -1,7 +1,7 @@
 // Hotel nights a trip needs, from its legs (or the flights picked for them): you check in the day you arrive at a
 // stop and check out the day you leave it. Pure and tested.
 import type { LatLng } from "./geo";
-import { addDays, windowTooShort, type Trip } from "./itinerary";
+import { addDays, windowTooShort, type Stop, type Trip } from "./itinerary";
 
 export type Stay = {
   /** Stable key a hotel pick is saved under: the interview and the check-in date. */
@@ -46,6 +46,17 @@ export function staysFor(trip: Trip, picks?: PickedTimes): Stay[] {
     });
   }
   return out;
+}
+
+/** Interviews they drive to but asked to stay near the night before: one night, not part of any trip (tripIndex -1). */
+export function localStays(local: Stop[]): Stay[] {
+  return local
+    .filter((s) => s.hotelNightBefore)
+    .map((s) => {
+      const day = s.mustArriveBy.slice(0, 10);
+      const checkIn = addDays(day, -1);
+      return { key: `${s.interviewId}@${checkIn}`, interviewId: s.interviewId, checkIn, checkOut: day, nights: 1, location: s.location, tripIndex: -1 };
+    });
 }
 
 /** A typical nightly rate near a hospital, used for trip estimates until a hotel is picked. */

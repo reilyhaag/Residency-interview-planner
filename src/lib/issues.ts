@@ -18,7 +18,7 @@ export type Issue = {
 
 /** What's been picked, for checking picks against the plan. Keys are leg keys and stay keys. */
 export type Picks = {
-  flights: Map<string, { status: string; offer: { departLocal: string; arriveLocal: string; from: string; to: string; airlineName?: string; segments?: { flightNumber: string }[] } }>;
+  flights: Map<string, { status: string; riskAccepted?: boolean; offer: { departLocal: string; arriveLocal: string; from: string; to: string; airlineName?: string; segments?: { flightNumber: string }[] } }>;
   hotels: Map<string, { status: string; checkIn: string; checkOut: string; hotel: { name: string } }>;
   stays: Stay[];
 };
@@ -140,7 +140,8 @@ export function pickIssues(plan: Plan, picks: Picks): Issue[] {
       });
       continue;
     }
-    const problem = pickProblem(p.offer, leg, leg.from.kind === "stop" ? stops.get(leg.from.interviewId) : null);
+    // Taking a tight flight on purpose: no warning (the leg shows how tight it is).
+    const problem = p.riskAccepted ? null : pickProblem(p.offer, leg, leg.from.kind === "stop" ? stops.get(leg.from.interviewId) : null);
     if (problem)
       out.push({
         kind: "pick-mismatch",

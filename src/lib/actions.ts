@@ -7,7 +7,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/db";
-import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, verificationTokens } from "@/db/schema";
+import { flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, rentalCars, users, verificationTokens } from "@/db/schema";
 import type { HotelOption } from "@/lib/hotel-types";
 import { bigButtonEmail, sendEmail } from "@/lib/email";
 import { isAdmin } from "@/lib/signup";
@@ -164,6 +164,7 @@ export async function updateInterview(id: string, fd: FormData) {
       lng,
       airport: airportByCode(str(fd, "airport"))?.iata ?? null,
       continueFromPrevious: cont === "stay" ? true : cont === "home" ? false : null,
+      hotelNightBefore: str(fd, "hotelNightBefore") === "on",
       notes: optional(fd, "notes"),
       ...(programId ? { programId } : {}),
       updatedAt: new Date(),
@@ -286,7 +287,7 @@ export async function pickFlight(legKey: string, offerJson: string, keepBooked =
     .values({ userId: user.id, legKey, offer, status: "tentative" })
     .onConflictDoUpdate({
       target: [flightSelections.userId, flightSelections.legKey],
-      set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() },
+      set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, updatedAt: new Date() },
       ...(keepBooked ? { setWhere: sql`${flightSelections.status} <> 'booked'` } : {}),
     })
     .returning({ id: flightSelections.legKey });
@@ -303,6 +304,16 @@ export async function interviewNames(): Promise<Record<string, string>> {
     .innerJoin(programs, eq(programs.id, interviews.programId))
     .where(eq(interviews.userId, user.id));
   return Object.fromEntries(rows.map((r) => [r.id, r.name.split(" / ")[0].replace(/ \(.*\)$/, "")]));
+}
+
+/** Take a flight that lands too late or leaves mid-interview anyway (true), or flag it again (false). */
+export async function setFlightRiskAccepted(legKey: string, accepted: boolean) {
+  const user = await requireUser();
+  await db
+    .update(flightSelections)
+    .set({ riskAccepted: !!accepted, updatedAt: new Date() })
+    .where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, legKey)));
+  refresh();
 }
 
 export async function setFlightStatus(legKey: string, raw: "tentative" | "booked") {
@@ -507,7 +518,7 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
       // A flight they've already booked stays: the helper's plan only fills in or replaces tentative picks.
       .onConflictDoUpdate({
         target: [flightSelections.userId, flightSelections.legKey],
-        set: { offer, status: "tentative", paidPrice: null, updatedAt: new Date() },
+        set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, updatedAt: new Date() },
         setWhere: sql`${flightSelections.status} <> 'booked'`,
       })
       .returning({ legKey: flightSelections.legKey });
@@ -744,6 +755,57 @@ export async function addBookedFlight(legKey: string, fd: FormData) {
   await db
     .insert(flightSelections)
     .values({ userId: user.id, legKey, offer, status: "booked", paidPrice: f.price })
-    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "booked", paidPrice: f.price, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "booked", paidPrice: f.price, riskAccepted: false, updatedAt: new Date() } });
+  refresh();
+}
+
+
+// ---------- Rental cars ----------
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const rentalForm = z
+  .object({
+    interviewId: z.string().min(1),
+    company: z.string().min(1, "Which company?").max(80),
+    pickup: z.string().min(2, "Where do you pick it up?").max(120),
+    pickupDate: z.string().regex(DAY, "Pickup date"),
+    dropoff: z.string().min(2, "Where do you return it?").max(120),
+    dropoffDate: z.string().regex(DAY, "Return date"),
+    price: z.coerce.number().int().min(0).max(20_000).nullable(),
+    status: z.enum(["tentative", "booked"]),
+    confirmation: z.string().max(80).nullable(),
+  })
+  .refine((r) => r.dropoffDate >= r.pickupDate, { message: "Return can't be before pickup." });
+
+/** Save the rental car for a trip (one per trip, keyed by an interview on it). */
+export async function saveRental(_: unknown, fd: FormData): Promise<{ ok: boolean; error?: string }> {
+  const user = await requireUser();
+  const price = str(fd, "price").replace(/[$,]/g, "");
+  const parsed = rentalForm.safeParse({
+    interviewId: str(fd, "interviewId"),
+    company: str(fd, "company"),
+    pickup: str(fd, "pickup"),
+    pickupDate: str(fd, "pickupDate"),
+    dropoff: str(fd, "dropoff") || str(fd, "pickup"),
+    dropoffDate: str(fd, "dropoffDate"),
+    price: price ? price : null,
+    status: str(fd, "status") === "booked" ? "booked" : "tentative",
+    confirmation: optional(fd, "confirmation"),
+  });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the details." };
+  const r = parsed.data;
+  await ownInterview(user.id, r.interviewId);
+  const values = { ...r, price: r.price, updatedAt: new Date() };
+  await db
+    .insert(rentalCars)
+    .values({ userId: user.id, ...values })
+    .onConflictDoUpdate({ target: [rentalCars.userId, rentalCars.interviewId], set: values });
+  refresh();
+  return { ok: true };
+}
+
+export async function removeRental(interviewId: string) {
+  const user = await requireUser();
+  await db.delete(rentalCars).where(and(eq(rentalCars.userId, user.id), eq(rentalCars.interviewId, interviewId)));
   refresh();
 }

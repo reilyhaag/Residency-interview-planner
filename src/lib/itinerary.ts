@@ -25,6 +25,8 @@ export type PlannerInterview = {
    * days); true: stay on the road even with free days between; false: always go home in between.
    */
   continueFromPrevious?: boolean | null;
+  /** Driving in from home but staying nearby the night before (an early start). */
+  hotelNightBefore?: boolean;
 };
 
 export type Home = {
@@ -68,6 +70,7 @@ export type Stop = {
   mustArriveTimed: boolean;
   /** Optional events (dinners) when there's also an interview: flights can skip them, and are flagged when they do. */
   optional: OptionalEvent[];
+  hotelNightBefore?: boolean;
   /** Earliest local time to leave for the airport after the last in-person event. */
   freeFrom: string;
   /** When the last in-person event is a dinner or social: when they'd be free if they skipped it. */
@@ -99,8 +102,13 @@ export type Leg = {
   /** Local at the origin / destination. latestArrive is the target (Stop.arriveBy); mustArrive the hard deadline. */
   earliestDepart: string;
   latestArrive: string;
-  /** Heading to an interview: the last moment landing still makes it (Stop.mustArriveBy). Null going home. */
+  /**
+   * The last moment landing still makes it: heading to an interview, Stop.mustArriveBy; heading home with an interview
+   * near home next (homeFor), in time to drive to it. Otherwise null.
+   */
   mustArrive: string | null;
+  /** Going home: the interview near home they need to get to next, when it sets mustArrive. */
+  homeFor?: string;
   /** Optional events at each end: leaving before one ends, or landing too late for one, skips it. */
   optionalFrom: OptionalEvent[];
   optionalTo: OptionalEvent[];
@@ -221,6 +229,7 @@ export function toStop(i: PlannerInterview, home: Home): Stop {
     mustArriveBy,
     mustArriveFor: required.kind,
     mustArriveTimed,
+    hotelNightBefore: !!i.hotelNightBefore,
     optional,
     freeFrom,
     freeFromSkippingSocial,
@@ -278,7 +287,7 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
   const trips: Trip[] = [];
   // A local (driven) interview just before a trip: don't leave until it's over.
   let prevLocalFree: string | null = null;
-  for (const group of groups) {
+  for (const [gi, group] of groups.entries()) {
     const busyUntil = prevLocalFree;
     // Within driving distance of home: no trip to plan, they drive in (ground options cover the how).
     if (group.length === 1 && group[0].drivable) {
@@ -292,7 +301,13 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     const first = group[0];
     const last = group.at(-1)!;
 
-    const leg = (from: LegEnd, to: LegEnd, fromStop: Stop | null, toStop: Stop | null, window: { date: string; earliestDepart: string; latestArrive: string }) => {
+    const leg = (
+      from: LegEnd,
+      to: LegEnd,
+      fromStop: Stop | null,
+      toStop: Stop | null,
+      { mustArrive, homeFor, ...window }: { date: string; earliestDepart: string; latestArrive: string; mustArrive?: string; homeFor?: string },
+    ) => {
       const fromAirport = fromStop ? fromStop.airport : homeAirport;
       const toAirport = toStop ? toStop.airport : homeAirport;
       const a = fromStop ? fromStop.location : homeLoc;
@@ -311,7 +326,8 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
         fromAirport,
         toAirport,
         ...window,
-        mustArrive: toStop ? toStop.mustArriveBy : null,
+        mustArrive: mustArrive ?? (toStop ? toStop.mustArriveBy : null),
+        ...(homeFor ? { homeFor } : {}),
         optionalFrom: fromStop?.optional ?? [],
         optionalTo: toStop?.optional ?? [],
         mode: drive ? "drive" : "fly",
@@ -365,17 +381,30 @@ export function planTrips(interviews: PlannerInterview[], home: Home): Plan {
     }
 
     // Home: the same evening if the day ends early enough and a flight fits before midnight (flying east loses
-    // hours), otherwise the next morning. Nothing is due at home, so this leg is never too tight.
+    // hours), otherwise the next morning. An interview near home right after sets a deadline: land in time to drive
+    // to it (skipping optional events here if that's what it takes).
+    const next = groups[gi + 1];
+    const nextLocal = next && next.length === 1 && next[0].drivable ? next[0] : null;
+    const toNext = nextLocal?.location && homeLoc ? driveBetween(home, homeLoc, nextLocal.location) : null;
+    const homeDue = nextLocal ? addMinutes(nextLocal.startAt, -Math.round((toNext?.hours ?? 1) * 60) - 60) : null;
     const homeOn = (date: string) => ({
       date,
       earliestDepart: date === dateOf(last.freeFrom) ? leaveAt(last, date) : at(date, "06:00"),
-      latestArrive: at(date, "23:59"),
+      latestArrive: homeDue && dateOf(homeDue) === date ? homeDue : at(date, "23:59"),
+      ...(homeDue && nextLocal ? { mustArrive: homeDue, homeFor: nextLocal.interviewId } : {}),
     });
     const sameEvening = timeOf(last.freeFrom) <= "19:30";
-    leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, homeOn(sameEvening ? dateOf(last.freeFrom) : addDays(dateOf(last.freeFrom), 1)));
-    if (sameEvening && windowTooShort(legs.at(-1)!)) {
+    const homeLeg = (date: string) => leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, homeOn(date));
+    const freeDay = dateOf(last.freeFrom);
+    homeLeg(sameEvening ? freeDay : addDays(freeDay, 1));
+    const tried = legs.at(-1)!;
+    // Too late for what's next at home: fly that evening instead.
+    if (homeDue && tried.date !== freeDay && (tried.date > dateOf(homeDue) || windowTooShort(tried))) {
       legs.pop();
-      leg({ kind: "stop", interviewId: last.interviewId }, { kind: "home" }, last, null, homeOn(addDays(dateOf(last.freeFrom), 1)));
+      homeLeg(freeDay);
+    } else if (sameEvening && windowTooShort(tried)) {
+      legs.pop();
+      homeLeg(addDays(freeDay, 1));
     }
 
     trips.push({ index: tripIndex, stops: group, legs, start: legs[0].date, end: legs.at(-1)!.date });
@@ -442,9 +471,24 @@ export function pickProblem(
  * Whether a leg needs a look: its picked flight lands too late or leaves mid-interview, or, with nothing picked,
  * no flight at all is fast enough to make it.
  */
-export function legNeedsLook(leg: Leg, stops: Pick<Stop, "interviewId" | "freeFrom" | "freeFromSkippingSocial">[], pick?: { departLocal: string; arriveLocal: string } | null) {
-  if (pick) return pickProblem(pick, leg, leg.from.kind === "stop" ? stops.find((x) => x.interviewId === (leg.from as { interviewId: string }).interviewId) : null) != null;
+export function legNeedsLook(
+  leg: Leg,
+  stops: Pick<Stop, "interviewId" | "freeFrom" | "freeFromSkippingSocial">[],
+  pick?: { offer: { departLocal: string; arriveLocal: string }; riskAccepted?: boolean } | null,
+) {
+  // A tight flight they've chosen to take anyway: noted on the leg, not a warning.
+  if (pick?.riskAccepted) return false;
+  if (pick) return pickProblem(pick.offer, leg, leg.from.kind === "stop" ? stops.find((x) => x.interviewId === (leg.from as { interviewId: string }).interviewId) : null) != null;
   return leg.mode === "fly" && windowTooShort({ ...leg, latestArrive: leg.mustArrive ?? leg.latestArrive });
+}
+
+/**
+ * Minutes between landing and the interview it's for (negative when it lands after it starts). Null for a leg home
+ * or an untimed event.
+ */
+export function landingSlack(o: { arriveLocal: string }, leg: Pick<Leg, "mustArrive" | "to">) {
+  if (!leg.mustArrive || leg.to.kind !== "stop") return null;
+  return (Date.parse(`${addMinutes(leg.mustArrive, LAND_BEFORE_MIN)}:00Z`) - Date.parse(`${o.arriveLocal}:00Z`)) / 60000;
 }
 
 export function fitsWindow(o: { departLocal: string; arriveLocal: string }, leg: Pick<Leg, "earliestDepart" | "latestArrive"> & { mustArrive?: string | null }) {

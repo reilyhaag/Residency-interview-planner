@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { ExternalLink, Star } from "lucide-react";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { MapLegend } from "@/components/map/MapLegend";
@@ -14,8 +16,8 @@ import { fmtDay, fmtTime, money } from "@/lib/format";
 import { HotelPickControls, PickHotelButton } from "./HotelButtons";
 import { PaidPrice } from "@/components/PaidPrice";
 
-export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string }> }) {
-  const { key } = await searchParams;
+export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string; name?: string }> }) {
+  const { key, name: hotelName } = await searchParams;
   const user = await requireUser();
   const s = await getSeasonPlan(user.id);
   const stay = s.stays.find((x) => x.key === key);
@@ -28,12 +30,13 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
   let result: HotelSearchResult | null = null;
   let limited = false;
   try {
-    result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut }, user.id);
+    result = await searchHotels({ near: stay.location, place, checkIn: stay.checkIn, checkOut: stay.checkOut, name: hotelName, city: [row.program.city, row.program.state].filter(Boolean).join(", ") }, user.id);
   } catch (e) {
     if (e instanceof UsageLimitError) limited = true;
     else console.error("[hotels] search failed", e);
   }
-  const hotels = result ? rankHotels(result.hotels).slice(0, 15) : [];
+  // A name search: in the order Google matched them; otherwise closest good value first.
+  const hotels = result ? (hotelName ? result.hotels.slice(0, 15) : rankHotels(result.hotels).slice(0, 15)) : [];
   const pick = s.hotelPicks.get(stay.key);
   const stayRef = { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut };
   const points = [
@@ -44,7 +47,7 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
   return (
     <div className="space-y-5">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href="/trips">Trips</Link> <span aria-hidden>/</span> <Link href={`/trips/${s.plan.trips[stay.tripIndex].stops[0].interviewId}`}>Trip {stay.tripIndex + 1}</Link> <span aria-hidden>/</span>{" "}
+        <Link href="/">Home</Link> <span aria-hidden>/</span> <Link href="/trips">Trips</Link> <span aria-hidden>/</span> {stay.tripIndex >= 0 ? <Link href={`/trips/${s.plan.trips[stay.tripIndex].stops[0].interviewId}`}>Trip {stay.tripIndex + 1}</Link> : <Link href="/trips#drives">Drives from home</Link>} <span aria-hidden>/</span>{" "}
         <span className="text-foreground">Hotel</span>
       </nav>
       <div>
@@ -89,8 +92,23 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
 
       <Card className="gap-0 py-0">
         <CardHeader className="py-4">
-          <CardTitle className="font-medium">{hotels.length} hotels</CardTitle>
-          <CardDescription>Closest good-value options first. Book on the hotel&apos;s site to earn points.</CardDescription>
+          <CardTitle className="font-medium">
+            {hotels.length} hotel{hotels.length === 1 ? "" : "s"}
+            {hotelName ? ` matching “${hotelName}”` : ""}
+          </CardTitle>
+          <CardDescription>{hotelName ? "Matches by name, any distance." : "Closest good-value options first."} Book on the hotel&apos;s site to earn points.</CardDescription>
+          <form action="/trips/stay" className="mt-2 flex max-w-md gap-2">
+            <input type="hidden" name="key" value={stay.key} />
+            <Input name="name" defaultValue={hotelName ?? ""} placeholder="Search by name, e.g. Hotel Nikko" aria-label="Hotel name" />
+            <Button type="submit" size="sm" variant="outline" className="rounded-full">
+              Search
+            </Button>
+            {hotelName && (
+              <Link href={`/trips/stay?key=${encodeURIComponent(stay.key)}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+                Clear
+              </Link>
+            )}
+          </form>
           {result && (
             <CardAction>
               <a href={result.searchUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline">

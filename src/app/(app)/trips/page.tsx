@@ -2,6 +2,7 @@ import Link from "next/link";
 import { BedDouble, Car, Plane } from "lucide-react";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { getSeasonPlan, shortName } from "@/lib/data";
@@ -119,7 +120,7 @@ export default async function TripsPage() {
       )}
 
       {s.plan.local.length > 0 && (
-        <Card className="gap-0 py-0">
+        <Card id="drives" className="scroll-mt-6 gap-0 py-0">
           <CardHeader className="py-4">
             <CardTitle className="font-medium">Drives from home</CardTitle>
           </CardHeader>
@@ -130,7 +131,24 @@ export default async function TripsPage() {
                 <Link href={`/interviews/${l.interviewId}`} className="font-medium hover:underline">
                   {labels.get(l.interviewId)}
                 </Link>
-                <span className="text-sm text-muted-foreground">{fmtRange(l.firstDate, l.lastDate)}</span>
+                <span className="flex-1 text-sm text-muted-foreground">{fmtRange(l.firstDate, l.lastDate)}</span>
+                {s.stays
+                  .filter((x) => x.interviewId === l.interviewId)
+                  .map((x) => {
+                    const hp = s.hotelPicks.get(x.key);
+                    return (
+                      <span key={x.key} className="flex basis-full flex-wrap items-center gap-3 rounded-xl border px-3 py-2 text-sm sm:ml-7">
+                        <BedDouble className="size-4 text-muted-foreground" aria-hidden />
+                        <span className="min-w-0 flex-1">
+                          <span className="font-medium">{hp ? hp.hotel.name : "Hotel the night before"}</span>
+                          <span className="text-muted-foreground"> · {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)}</span>
+                        </span>
+                        <Link href={`/trips/stay?key=${encodeURIComponent(x.key)}`} className={buttonVariants({ variant: hp ? "outline" : "default", size: "sm", className: "rounded-full" })}>
+                          {hp ? "Change" : "Pick a hotel"}
+                        </Link>
+                      </span>
+                    );
+                  })}
               </li>
             ))}
           </ul>

@@ -62,6 +62,24 @@ describe.skipIf(!base)("authorization (database)", () => {
 
   const asB = () => (who.current = B);
 
+  it("rental cars: saved for your own trip only, counted, and removable", async () => {
+    const fd = (o: Record<string, string>) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(o)) f.set(k, v);
+      return f;
+    };
+    const car = { interviewId: aInterview, company: "Enterprise", pickup: "LGA", pickupDate: "2027-01-06", dropoff: "", dropoffDate: "2027-01-08", price: "$212", status: "booked" };
+    asB();
+    await expect(actions.saveRental(null, fd(car))).rejects.toThrow("Interview not found");
+    who.current = A;
+    expect(await actions.saveRental(null, fd({ ...car, dropoffDate: "2027-01-01" }))).toMatchObject({ ok: false });
+    expect(await actions.saveRental(null, fd(car))).toEqual({ ok: true });
+    const [row] = await raw`select company, dropoff, price, status from rental_cars where interview_id = ${aInterview}`;
+    expect(row).toMatchObject({ company: "Enterprise", dropoff: "LGA", price: 212, status: "booked" });
+    await actions.removeRental(aInterview);
+    expect(await raw`select 1 from rental_cars where interview_id = ${aInterview}`).toHaveLength(0);
+  });
+
   it("doesn't let one person change another's interview, events or gap choices", async () => {
     asB();
     const fd = new FormData();

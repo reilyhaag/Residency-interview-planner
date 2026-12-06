@@ -11,6 +11,7 @@ import { carlessDrives, carRentalUrl } from "@/lib/rental";
 import { rideshareEstimate } from "@/lib/google/maps";
 import { formatDuration } from "@/lib/flights/types";
 import { GapButton } from "./GapButton";
+import { RentalCard } from "./RentalCard";
 
 /** A trip's own page, keyed by its first interview so the link survives other trips being added or removed. */
 export const tripHref = (t: Pick<Trip, "stops">) =>
@@ -28,7 +29,21 @@ export function TripCard({
 }) {
   const stays = s.stays.filter((x) => x.tripIndex === t.index);
   const c = costOf(s, t.index);
-  const carless = new Map(carlessDrives(t).map((d) => [d.leg.key, d]));
+  const carlessList = carlessDrives(t);
+  const carless = new Map(carlessList.map((d) => [d.leg.key, d]));
+  // Rental car: the one they added for an interview on this trip, else defaults from the flights.
+  const rental = s.rentals.find((r) => t.stops.some((x) => x.interviewId === r.interviewId)) ?? null;
+  const flown = t.legs.filter((l) => l.mode === "fly");
+  const pickOf = (l: (typeof t.legs)[number]) => s.picks.get(l.key)?.offer;
+  const firstIn = flown.find((l) => l.to.kind === "stop");
+  const lastOut = [...flown].reverse().find((l) => l.from.kind === "stop");
+  const need = carlessList[0];
+  const rentalDefaults = {
+    pickup: need?.pickup ?? (firstIn ? (pickOf(firstIn)?.to ?? firstIn.toAirport ?? "") : ""),
+    pickupDate: need?.from ?? (firstIn ? (pickOf(firstIn)?.arriveLocal.slice(0, 10) ?? firstIn.date) : t.start),
+    dropoff: carlessList.at(-1)?.dropoff ?? (lastOut ? (pickOf(lastOut)?.from ?? lastOut.fromAirport ?? "") : ""),
+    dropoffDate: carlessList.at(-1)?.until ?? (lastOut ? (pickOf(lastOut)?.departLocal.slice(0, 10) ?? lastOut.date) : t.end),
+  };
   return (
     <Card className="gap-0 py-0">
       <CardHeader className="py-4">
@@ -41,7 +56,7 @@ export function TripCard({
         </CardTitle>
         <CardAction className="text-sm text-muted-foreground">
           {c.total
-            ? `~${money(c.total)} · ${money(c.airfare)} flights + ${money(c.hotels)} hotels${c.estimated ? " (some estimated)" : ""}`
+            ? `~${money(c.total)} · ${money(c.airfare)} flights + ${money(c.hotels)} hotels${c.cars ? ` + ${money(c.cars)} car` : ""}${c.estimated ? " (some estimated)" : ""}`
             : "No flights or hotels"}
         </CardAction>
       </CardHeader>
@@ -204,7 +219,10 @@ export function TripCard({
                       <TriangleAlert aria-hidden /> No flight makes it
                     </Badge>
                   )}
-                  {problem && (
+                  {problem && pick?.riskAccepted && (
+                    <Badge variant="quiet">{problem.kind === "late" ? `Tight: lands ${fmtTime(pick.offer.arriveLocal)}` : `Tight: leaves ${fmtTime(pick.offer.departLocal)}`}</Badge>
+                  )}
+                  {problem && !pick?.riskAccepted && (
                     <Badge variant="warning">
                       <TriangleAlert aria-hidden />{" "}
                       {problem.kind === "late"
@@ -317,6 +335,15 @@ export function TripCard({
           );
         })}
       </ol>
+      {flown.length > 0 && (
+        <RentalCard
+          interviewId={t.stops[0].interviewId}
+          rental={rental}
+          defaults={rentalDefaults}
+          compareUrl={carRentalUrl({ pickup: rentalDefaults.pickup || null, dropoff: rentalDefaults.dropoff || null, from: rentalDefaults.pickupDate, until: rentalDefaults.dropoffDate })}
+          needed={carlessList.length > 0}
+        />
+      )}
     </Card>
   );
 }

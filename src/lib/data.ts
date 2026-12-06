@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, gt, ilike, inArray, like, or } from "drizzle-orm";
 import { db } from "@/db";
-import { apiCache, flightSelections, hotelSelections, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
+import { apiCache, flightSelections, hotelSelections, rentalCars, type RentalCar, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
 import { airportByCode, type LatLng } from "@/lib/geo";
 import { geocode, hasGoogleMaps, roadKey, roadTrips, searchHospitals } from "@/lib/google/maps";
 import { inPersonEvents, pickProblem, planTrips, travelInterviews, type Home, type Leg, type Plan, type PlannerInterview } from "@/lib/itinerary";
@@ -9,7 +9,7 @@ import { MAJOR_AIRLINES, type Prefs, type SeasonFlight } from "@/lib/cards/recom
 import { airportsTouched, type FlightOffer } from "@/lib/flights/types";
 import { DEFAULT_FELLOWSHIP } from "@/lib/fellowships";
 import { isAdmin } from "@/lib/signup";
-import { DEFAULT_NIGHTLY, staysFor, type Stay } from "@/lib/stays";
+import { DEFAULT_NIGHTLY, localStays, staysFor, type Stay } from "@/lib/stays";
 import type { Picks } from "@/lib/issues";
 
 export type Profile = typeof profiles.$inferSelect;
@@ -95,6 +95,7 @@ export function toPlanner(r: InterviewRow): PlannerInterview {
     lng: r.interview.lng ?? r.program.lng,
     airport: r.interview.airport,
     continueFromPrevious: r.interview.continueFromPrevious,
+    hotelNightBefore: r.interview.hotelNightBefore,
     events: r.events.map((e) => ({ kind: e.kind, date: e.date, startTime: e.startTime, endTime: e.endTime, inPerson: e.inPerson })),
   };
 }
@@ -112,15 +113,18 @@ export type SeasonPlan = {
   fareQuotes: Map<string, number>;
   stays: Stay[];
   hotelPicks: Map<string, HotelSelection>;
+  /** Rental cars they've added, each tied to an interview on its trip. */
+  rentals: RentalCar[];
   hasHome: boolean;
 };
 
 export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
-  const [profile, rows, picks, hotels] = await Promise.all([
+  const [profile, rows, picks, hotels, rentals] = await Promise.all([
     getProfile(userId),
     listInterviews(userId),
     db.select().from(flightSelections).where(eq(flightSelections.userId, userId)),
     db.select().from(hotelSelections).where(eq(hotelSelections.userId, userId)),
+    db.select().from(rentalCars).where(eq(rentalCars.userId, userId)),
   ]);
   await resolveLocations(rows);
   const planned = rows.map(toPlanner);
@@ -135,8 +139,9 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
     legs: plan.trips.flatMap((t) => t.legs),
     picks: flightPicks,
     fareQuotes,
-    stays: plan.trips.flatMap((t) => staysFor(t, flightPicks)),
+    stays: [...plan.trips.flatMap((t) => staysFor(t, flightPicks)), ...localStays(plan.local)],
     hotelPicks: new Map(hotels.map((h) => [h.stayKey, h])),
+    rentals,
     hasHome: !!airportByCode(profile.homeAirport),
   };
 }
@@ -280,6 +285,8 @@ export function stayCost(s: SeasonPlan, stay: Stay) {
 export type CostSummary = {
   airfare: number;
   hotels: number;
+  /** Rental cars they've added (with a price). */
+  cars: number;
   total: number;
   flights: number;
   flightsPicked: number;
@@ -297,12 +304,15 @@ export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
   const fares = legs.map((l) => legFare(s, l));
   const airfare = fares.reduce((n, f) => n + f.price, 0);
   const hotels = stays.reduce((n, x) => n + stayCost(s, x), 0);
+  const tripIds = tripIndex == null ? null : new Set(s.plan.trips[tripIndex]?.stops.map((x) => x.interviewId));
+  const cars = s.rentals.filter((r) => !tripIds || tripIds.has(r.interviewId)).reduce((n, r) => n + (r.price ?? 0), 0);
   const flightsPicked = legs.filter((l) => s.picks.has(l.key)).length;
   const staysPicked = stays.filter((x) => s.hotelPicks.has(x.key)).length;
   return {
     airfare,
     hotels,
-    total: airfare + hotels,
+    cars,
+    total: airfare + hotels + cars,
     flights: legs.length,
     flightsPicked,
     nights: stays.reduce((n, x) => n + x.nights, 0),

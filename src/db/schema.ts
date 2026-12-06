@@ -145,6 +145,8 @@ export const interviews = pgTable(
     airport: text("airport"),
     /** From the interview before: null = automatic (stay out only for back-to-back days), true = stay out, false = go home. */
     continueFromPrevious: boolean("continue_from_previous"),
+    /** Driving in from home, but staying near the interview the night before (an early start). */
+    hotelNightBefore: boolean("hotel_night_before").notNull().default(false),
     notes: text("notes"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
@@ -191,6 +193,8 @@ export const flightSelections = pgTable(
     status: text("status").notNull().default("tentative"), // tentative | booked
     /** What they actually paid, once booked (whole dollars). Overrides the searched fare everywhere. */
     paidPrice: integer("paid_price"),
+    /** They know this flight lands too late or leaves mid-interview and are taking it anyway: noted, not flagged. */
+    riskAccepted: boolean("risk_accepted").notNull().default(false),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
   },
@@ -217,6 +221,30 @@ export const hotelSelections = pgTable(
   (t) => [uniqueIndex("hotel_selections_user_stay_idx").on(t.userId, t.stayKey)],
 );
 export type HotelSelection = typeof hotelSelections.$inferSelect;
+
+// ---------- Rental cars: one per trip, entered by them (no rental search is connected) ----------
+export const rentalCars = pgTable(
+  "rental_cars",
+  {
+    id: id(),
+    userId: userId(),
+    /** Any interview on the trip; the rental shows on whichever trip that interview is on. */
+    interviewId: text("interview_id").notNull(),
+    company: text("company").notNull(),
+    pickup: text("pickup").notNull(), // airport code or place
+    pickupDate: text("pickup_date").notNull(), // YYYY-MM-DD
+    dropoff: text("dropoff").notNull(),
+    dropoffDate: text("dropoff_date").notNull(),
+    /** Total for the rental, whole dollars. */
+    price: integer("price"),
+    status: text("status").notNull().default("tentative"), // tentative | booked
+    confirmation: text("confirmation"),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("rental_cars_user_interview_idx").on(t.userId, t.interviewId)],
+);
+export type RentalCar = typeof rentalCars.$inferSelect;
 
 // ---------- Invites: sign-up is invite-only, run by admins ----------
 export const invites = pgTable("invites", {

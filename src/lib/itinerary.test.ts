@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, addMinutes, daysBetween, missedOptional, planTrips, rankOffers, windowTooShort, type PlannerEvent, type PlannerInterview } from "./itinerary";
+import { addDays, addMinutes, daysBetween, missedOptional, pickProblem, planTrips, rankOffers, windowTooShort, type PlannerEvent, type PlannerInterview } from "./itinerary";
 import { findIssues, pickIssues } from "./issues";
 import { carlessDrives, carRentalUrl } from "./rental";
 
@@ -215,6 +215,25 @@ describe("drives in the middle of a flown trip", () => {
     expect(drives.map((d) => d.leg.key)).toEqual(["brown>bch", "bch>umass"]);
     expect(drives[0]).toMatchObject({ pickup: plan.trips[0].legs[0].toAirport, dropoff: plan.trips[0].legs.at(-1)!.fromAirport });
     expect(carRentalUrl(drives[0])).toMatch(/^https:\/\/www\.kayak\.com\/cars\//);
+  });
+});
+
+describe("flying home before an interview near home", () => {
+  it("flies home the evening of the away interview when one near home is the next morning", () => {
+    const UTAH = { lat: 40.7608, lng: -111.891 };
+    const plan = planTrips(
+      [
+        iv("utah", "2027-03-12", UTAH, { events: [day("2027-03-12", { endTime: "15:00" }), day("2027-03-12", { kind: "social", startTime: "18:00", endTime: "21:00" })] }),
+        iv("hoag", "2027-03-13", HOAG),
+      ],
+      home,
+    );
+    const back = plan.trips[0].legs.at(-1)!;
+    expect(back).toMatchObject({ date: "2027-03-12", earliestDepart: "2027-03-12T17:00", homeFor: "hoag" });
+    expect(back.mustArrive! < "2027-03-13T07:00").toBe(true);
+    // Skipping the reception is flagged; a flight on the 13th lands too late.
+    expect(missedOptional({ departLocal: "2027-03-12T19:00", arriveLocal: "2027-03-12T20:00" }, back)).toHaveLength(1);
+    expect(pickProblem({ departLocal: "2027-03-13T08:00", arriveLocal: "2027-03-13T09:00" }, back)).toMatchObject({ kind: "late" });
   });
 });
 

@@ -74,12 +74,20 @@ function sampleHotels(near: LatLng | null, nights: number): HotelOption[] {
   });
 }
 
-export async function searchHotels(s: { near: LatLng | null; place: string; checkIn: string; checkOut: string }, userId?: string): Promise<HotelSearchResult> {
+/**
+ * Hotels near the interview, or, with `name`, hotels matching a name in the interview's city (any distance: they
+ * may want a favorite across town).
+ */
+export async function searchHotels(
+  s: { near: LatLng | null; place: string; checkIn: string; checkOut: string; name?: string; city?: string },
+  userId?: string,
+): Promise<HotelSearchResult> {
   const nights = Math.max(1, Math.round((Date.parse(s.checkOut) - Date.parse(s.checkIn)) / 86_400_000));
-  const q = `hotels near ${s.place}`;
+  const name = s.name?.trim().slice(0, 80);
+  const q = name ? `${name}${s.city ? ` ${s.city}` : ""}` : `hotels near ${s.place}`;
   const searchUrl = hotelSearchUrl(q, s.checkIn, s.checkOut);
   const key = process.env.SERPAPI_API_KEY;
-  if (!key) return { hotels: sampleHotels(s.near, nights), sample: true, searchUrl };
+  if (!key) return { hotels: name ? [] : sampleHotels(s.near, nights), sample: true, searchUrl };
 
   const cacheKey = `hotels:${q.toLowerCase()}:${s.checkIn}:${s.checkOut}`;
   const [hit] = await db.select().from(apiCache).where(eq(apiCache.key, cacheKey));
@@ -89,12 +97,14 @@ export async function searchHotels(s: { near: LatLng | null; place: string; chec
     await spend(userId, "serpapi");
     const params = new URLSearchParams({ engine: "google_hotels", q, check_in_date: s.checkIn, check_out_date: s.checkOut, adults: "1", currency: "USD", gl: "us", hl: "en", api_key: key });
     const res = await fetch(`https://serpapi.com/search.json?${params}`, { signal: AbortSignal.timeout(30_000) });
-    const body = (await res.json()) as { properties?: SerpProperty[]; error?: string };
+    const body = (await res.json()) as { properties?: SerpProperty[]; error?: string } & Partial<SerpProperty>;
     if (!res.ok || body.error) {
       if (body.error && /hasn't returned any results/i.test(body.error)) return { hotels: [], sample: false, searchUrl };
       throw new Error(`SerpApi hotels ${res.status}: ${(body.error ?? "").slice(0, 200)}`);
     }
-    props = (body.properties ?? []).filter((p) => p.type !== "vacation rental").slice(0, 30);
+    // A name that matches one hotel exactly comes back as that hotel alone, not a list.
+    const list = body.properties ?? (body.name ? [body as SerpProperty] : []);
+    props = list.filter((p) => p.type !== "vacation rental").slice(0, 30);
     await db
       .insert(apiCache)
       .values({ key: cacheKey, data: props, fetchedAt: new Date() })

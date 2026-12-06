@@ -45,7 +45,7 @@ export function seasonMapData(s: SeasonPlan, onlyTrip?: number): { points: MapPo
       };
       const from = a ?? stopLoc(leg.from);
       const to = b ?? stopLoc(leg.to);
-      if (from && to) routes.push({ from, to, mode: leg.mode, highlight: onlyTrip != null, warn: legNeedsLook(leg, t.stops, pick?.offer) });
+      if (from && to) routes.push({ from, to, mode: leg.mode, highlight: onlyTrip != null, warn: legNeedsLook(leg, t.stops, pick) });
     }
   });
   if (home && onlyTrip == null)
