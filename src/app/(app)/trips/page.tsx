@@ -9,6 +9,7 @@ import { getSeasonPlan, shortName } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
 import { GapButton } from "./GapButton";
+import { HotelNightButton } from "./HotelNightButton";
 import { TripCard } from "./TripCard";
 import { RemovePickButton } from "./RemovePickButton";
 
@@ -132,6 +133,7 @@ export default async function TripsPage() {
                   {labels.get(l.interviewId)}
                 </Link>
                 <span className="flex-1 text-sm text-muted-foreground">{fmtRange(l.firstDate, l.lastDate)}</span>
+                <HotelNightButton interviewId={l.interviewId} on={!!l.hotelNightBefore} />
                 {s.stays
                   .filter((x) => x.interviewId === l.interviewId)
                   .map((x) => {

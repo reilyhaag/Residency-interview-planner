@@ -173,6 +173,14 @@ export async function updateInterview(id: string, fd: FormData) {
   refresh();
 }
 
+/** Driving in, but staying nearby the night before (true), or not (false). */
+export async function setHotelNightBefore(id: string, value: boolean) {
+  const user = await requireUser();
+  await ownInterview(user.id, id);
+  await db.update(interviews).set({ hotelNightBefore: !!value, updatedAt: new Date() }).where(eq(interviews.id, id));
+  refresh();
+}
+
 /** Stay on the road from the interview before this one (true), go home (false), or decide automatically (null). */
 export async function setContinue(id: string, value: boolean | null) {
   const user = await requireUser();

@@ -8,6 +8,7 @@ import { Field, Input, Select, Textarea } from "@/components/kit";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/form-bits";
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { addEvent, deleteEvent, deleteInterview, updateInterview } from "@/lib/actions";
+import { HotelNightButton } from "../../trips/HotelNightButton";
 import { getInterview, getSeasonPlan, shortName, visiblePrograms } from "@/lib/data";
 import { nearbyAirports } from "@/lib/geo";
 import { EVENT_LABEL, fmtDay, fmtTime, STATUS_LABEL } from "@/lib/format";
@@ -20,6 +21,7 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
   const { interview, program, events } = row;
   const stop = [...s.plan.trips.flatMap((t) => t.stops), ...s.plan.local].find((x) => x.interviewId === id);
   const trip = s.plan.trips.find((t) => t.stops.some((x) => x.interviewId === id));
+  const localStay = trip ? undefined : s.stays.find((x) => x.interviewId === id);
   const inLeg = trip?.legs.find((l) => l.to.kind === "stop" && l.to.interviewId === id);
   const inPick = inLeg && inLeg.mode === "fly" ? s.picks.get(inLeg.key) : undefined;
   const gap = s.plan.gaps.find((g) => g.interviewId === id);
@@ -215,6 +217,16 @@ export default async function InterviewPage({ params }: { params: Promise<{ id: 
                           ? `Fly into ${stop.airport}`
                           : "No airport found nearby"}
                   </p>
+                  {!trip && stop.drivable && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <HotelNightButton interviewId={id} on={!!stop.hotelNightBefore} />
+                      {localStay && (
+                        <Link href={`/trips/stay?key=${encodeURIComponent(localStay.key)}`} className="font-medium text-chart-1 hover:underline">
+                          {s.hotelPicks.get(localStay.key) ? `${s.hotelPicks.get(localStay.key)!.hotel.name} →` : "Pick a hotel →"}
+                        </Link>
+                      )}
+                    </div>
+                  )}
                   {trip && (
                     <Link href={`/trips/${trip.stops[0].interviewId}`} className="inline-block font-medium text-chart-1 hover:underline">
                       Open the trip →
