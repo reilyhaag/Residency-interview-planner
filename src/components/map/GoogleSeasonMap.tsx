@@ -60,7 +60,8 @@ export function GoogleSeasonMap({ apiKey, ...props }: MapProps & { apiKey: strin
                 strokeColor: m.stroke,
                 strokeWeight: m.weight,
                 // Put the focus label above the pin rather than on it (path units, scaled by `scale`).
-                labelOrigin: p.focus ? new google.maps.Point(0, -2.6) : undefined,
+                // `google` only exists once the script has loaded in the browser; the server render must not touch it.
+                labelOrigin: p.focus && typeof google !== "undefined" ? new google.maps.Point(0, -2.6) : undefined,
               }}
             />
           );
