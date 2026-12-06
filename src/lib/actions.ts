@@ -20,6 +20,7 @@ import { geocode, searchHospitals } from "@/lib/google/maps";
 import { canUseProgram, DEFAULT_PROFILE, getProfile, getSeasonPlan, visiblePrograms } from "@/lib/data";
 import { spend } from "@/lib/usage";
 import { trustedHotel, trustedOffer } from "@/lib/verify-picks";
+import { placeStrayFlight } from "@/lib/issues";
 import { AIRLINE_NAME } from "@/lib/cards/catalog";
 import type { FlightOffer } from "@/lib/flights/types";
 import { CARDS } from "@/lib/cards/catalog";
@@ -328,6 +329,39 @@ export async function setFlightStatus(legKey: string, raw: "tentative" | "booked
   const user = await requireUser();
   const status = pickStatus.parse(raw);
   await db.update(flightSelections).set({ status, updatedAt: new Date() }).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, legKey)));
+  refresh();
+}
+
+/**
+ * Move a flight pick saved under a leg the plan no longer has onto a current leg. If that leg already has the same
+ * flight (it was entered twice), the old copy just goes.
+ */
+export async function moveFlightPick(fromKey: string, toKey: string) {
+  const user = await requireUser();
+  if (!LEG_KEY.test(fromKey) || !LEG_KEY.test(toKey)) throw new Error("Bad leg");
+  const s = await getSeasonPlan(user.id);
+  const stray = s.picks.get(fromKey);
+  if (!stray || s.legs.some((l) => l.key === fromKey)) throw new Error("That pick is already on your plan. Reload the page.");
+  // Only where it belongs: never over a different flight on that leg.
+  const place = placeStrayFlight(stray.offer, s.legs, s.picks);
+  if (!place || place.leg.key !== toKey) throw new Error("That flight doesn't match the leg. Reload the page.");
+  const mine = and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, fromKey));
+  if (place.kind === "duplicate") {
+    // Keep what they recorded on the old copy (booked, what they paid) if the one on the plan doesn't have it.
+    const kept = s.picks.get(toKey)!;
+    if ((stray.status === "booked" && kept.status !== "booked") || (stray.paidPrice != null && kept.paidPrice == null))
+      await db
+        .update(flightSelections)
+        .set({
+          status: stray.status === "booked" ? "booked" : kept.status,
+          paidPrice: kept.paidPrice ?? stray.paidPrice,
+          riskAccepted: kept.riskAccepted || stray.riskAccepted,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, toKey)));
+    await db.delete(flightSelections).where(mine);
+  }
+  else await db.update(flightSelections).set({ legKey: toKey, updatedAt: new Date() }).where(mine);
   refresh();
 }
 

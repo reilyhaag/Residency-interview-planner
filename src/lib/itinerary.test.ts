@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDays, addMinutes, daysBetween, missedOptional, pickProblem, planTrips, rankOffers, windowTooShort, type PlannerEvent, type PlannerInterview } from "./itinerary";
-import { findIssues, pickIssues } from "./issues";
+import { findIssues, pickIssues, placeStrayFlight } from "./issues";
 import { carlessDrives, carRentalUrl } from "./rental";
 
 const day = (date: string, over: Partial<PlannerEvent> = {}): PlannerEvent => ({ kind: "interview", date, startTime: "07:00", endTime: "16:00", inPerson: true, ...over });
@@ -232,6 +232,22 @@ describe("following the flights they picked", () => {
     expect(planTrips(ivs, home).trips).toHaveLength(2);
     expect(planTrips(ivs, home, new Set(["stanford>columbia"])).trips).toHaveLength(1);
     expect(planTrips([ivs[0], { ...ivs[1], continueFromPrevious: false }], home, new Set(["stanford>columbia"])).trips).toHaveLength(2);
+  });
+});
+
+describe("flights saved under a leg the plan no longer has", () => {
+  const plan = planTrips([iv("stanford", "2027-02-27", STANFORD), iv("columbia", "2027-02-28", COLUMBIA)], home);
+  const legs = plan.trips.flatMap((t) => t.legs);
+  const redeye = { from: "SFO", to: "EWR", departLocal: "2027-02-27T22:00", arriveLocal: "2027-02-28T06:30", segments: [{ flightNumber: "AA100" }] };
+  it("recognises the same flight already on the plan as a duplicate", () => {
+    const picked = new Map([["stanford>columbia", { offer: redeye }]]);
+    expect(placeStrayFlight(redeye, legs, picked)).toMatchObject({ kind: "duplicate", leg: { key: "stanford>columbia" } });
+    const issues = pickIssues(plan, { flights: new Map([["stanford>home", { status: "booked", offer: redeye }], ["stanford>columbia", { status: "tentative", offer: redeye }]]), hotels: new Map(), stays: [] });
+    expect(issues.filter((i) => i.kind === "orphan-pick")).toEqual([]);
+  });
+  it("finds the leg it belongs to when nothing's picked there, nearby airports included", () => {
+    expect(placeStrayFlight(redeye, legs, new Map())).toMatchObject({ kind: "fits", leg: { key: "stanford>columbia" } });
+    expect(placeStrayFlight({ ...redeye, to: "MIA" }, legs, new Map())).toBeNull();
   });
 });
 

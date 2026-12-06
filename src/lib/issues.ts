@@ -3,7 +3,7 @@
 //
 // Interview dates are fixed: nothing here ever suggests moving one or leaving an interview early. Fixes are always
 // in the travel (an overnight flight, the next morning, another airport) or, for an optional dinner, skipping it.
-import { airportByCode } from "./geo";
+import { airportByCode, distanceKm } from "./geo";
 import { LAND_BEFORE_MIN, pickProblem, windowTooShort, type Leg, type Plan } from "./itinerary";
 import type { Stay } from "./stays";
 
@@ -117,6 +117,31 @@ export function findIssues(plan: Plan, labels: Map<string, string>, picks?: Pick
 const flightName = (o: { airlineName?: string; segments?: { flightNumber: string }[]; from: string; to: string; departLocal: string }) =>
   `${o.airlineName ?? ""} ${(o.segments ?? []).map((s) => s.flightNumber).join(" + ")} ${o.from}→${o.to} ${day(o.departLocal.slice(0, 10))}`.replace(/\s+/g, " ").trim();
 
+type PickedOffer = { departLocal: string; from: string; to: string; segments?: { flightNumber: string }[] };
+const sameFlight = (a: PickedOffer, b: PickedOffer) =>
+  a.departLocal === b.departLocal && a.from === b.from && a.to === b.to && (a.segments ?? []).map((x) => x.flightNumber).join() === (b.segments ?? []).map((x) => x.flightNumber).join();
+const near = (code: string, other: string | null) => {
+  const a = airportByCode(code);
+  const b = airportByCode(other);
+  return !!a && !!b && distanceKm(a, b) <= 200;
+};
+
+/**
+ * Where a flight saved under a leg the plan no longer has belongs now: "duplicate" when the same flight is already
+ * picked on a current leg (entered twice), "fits" when it's the flight for a current leg with nothing picked (same
+ * airports or nearby ones, within a day). Null when it doesn't belong anywhere.
+ */
+export function placeStrayFlight(offer: PickedOffer, legs: Leg[], picked: Map<string, { offer: PickedOffer }>): { kind: "duplicate" | "fits"; leg: Leg } | null {
+  const flying = legs.filter((l) => l.mode === "fly");
+  const dup = flying.find((l) => picked.has(l.key) && sameFlight(picked.get(l.key)!.offer, offer));
+  if (dup) return { kind: "duplicate", leg: dup };
+  const day = offer.departLocal.slice(0, 10);
+  const fits = flying
+    .filter((l) => !picked.has(l.key) && near(offer.from, l.fromAirport) && near(offer.to, l.toAirport) && Math.abs(Date.parse(l.date) - Date.parse(day)) <= 86_400_000)
+    .sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(day)) - Math.abs(Date.parse(b.date) - Date.parse(day)))[0];
+  return fits ? { kind: "fits", leg: fits } : null;
+}
+
 /**
  * Picks the plan has moved away from: a flight that no longer fits its leg (times or airports changed), and
  * flights or hotels saved under a leg or stay that no longer exists (an interview added, removed or moved to
@@ -130,6 +155,18 @@ export function pickIssues(plan: Plan, picks: Picks): Issue[] {
     const leg = legs.get(key);
     const booked = p.status === "booked";
     if (!leg || leg.mode !== "fly") {
+      const place = placeStrayFlight(p.offer, [...legs.values()], picks.flights);
+      // The same flight is already on the plan (entered twice): nothing's wrong; the Trips page offers to tidy it.
+      if (place?.kind === "duplicate") continue;
+      if (place?.kind === "fits") {
+        out.push({
+          kind: "orphan-pick",
+          title: flightName(p.offer),
+          detail: `This is the flight for your ${place.leg.fromLabel.split(" (")[0]} → ${place.leg.toLabel.split(" (")[0]} leg. Move it there on the Trips page.`,
+          href: "/trips#not-in-plan",
+        });
+        continue;
+      }
       out.push({
         kind: "orphan-pick",
         title: flightName(p.offer),
