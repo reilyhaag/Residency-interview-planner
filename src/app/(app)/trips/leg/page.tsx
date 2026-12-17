@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap, type MapPoint, type MapRoute } from "@/components/map/SeasonMap";
 import { MapLegend } from "@/components/map/MapLegend";
-import { getSeasonPlan, shortName } from "@/lib/data";
+import { seasonPlan, shortName } from "@/lib/data";
 import { searchFlights } from "@/lib/flights";
 import { formatDuration, type FlightSearchResult } from "@/lib/flights/types";
 import { groundOptions, hasGoogleMaps, type GroundOption } from "@/lib/google/maps";
@@ -56,7 +56,7 @@ function GroundCard({ title, options }: { title: string; options: GroundOption[]
 export default async function LegPage({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string; all?: string; date?: string }> }) {
   const sp = await searchParams;
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const leg = s.legs.find((l) => l.key === sp.key);
   if (!leg || !leg.fromAirport || !leg.toAirport) notFound();
   const trip = s.plan.trips[leg.tripIndex];

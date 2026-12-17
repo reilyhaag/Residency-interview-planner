@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, Input, Select } from "@/components/kit";
 import { ActionForm, SubmitButton } from "@/components/form-bits";
 import { createInterview } from "@/lib/actions";
-import { getSeasonPlan, interviewDay, shortName, visiblePrograms } from "@/lib/data";
+import { seasonPlan, interviewDay, shortName, visiblePrograms } from "@/lib/data";
 import { EVENT_LABEL, fmtDay, fmtHours, fmtTime, STATUS_LABEL } from "@/lib/format";
 import { driveHoursFor } from "@/lib/itinerary";
 import { distanceKm, kmToMiles } from "@/lib/geo";
@@ -13,7 +13,7 @@ import { ImportAgenda } from "./ImportAgenda";
 
 export default async function InterviewsPage() {
   const user = await requireUser();
-  const [s, programs] = await Promise.all([getSeasonPlan(user.id), visiblePrograms(user.id)]);
+  const [s, programs] = await Promise.all([seasonPlan(user.id), visiblePrograms(user.id)]);
   const stops = new Map([...s.plan.trips.flatMap((t) => t.stops), ...s.plan.local].map((x) => [x.interviewId, x]));
   const home = s.profile.homeLat != null ? { lat: s.profile.homeLat, lng: s.profile.homeLng! } : null;
 

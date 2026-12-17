@@ -1,12 +1,12 @@
 import { requireUser, signOut } from "@/auth";
 import { Sidebar, type NextUp } from "@/components/Sidebar";
 import { Assistant } from "@/components/assistant/Assistant";
-import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
+import { seasonPlan, interviewDay, shortName } from "@/lib/data";
 import { legNeedsLook } from "@/lib/itinerary";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const season = await getSeasonPlan(user.id);
+  const season = await seasonPlan(user.id);
   const today = new Date().toISOString().slice(0, 10);
   const nextUp: NextUp[] = season.rows
     .filter((r) => r.events.some((e) => e.date >= today) && r.interview.status !== "cancelled")

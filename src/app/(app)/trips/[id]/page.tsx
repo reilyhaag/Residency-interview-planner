@@ -5,7 +5,7 @@ import { requireUser } from "@/auth";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { costOf, getSeasonPlan, picksOf, shortName } from "@/lib/data";
+import { costOf, seasonPlan, picksOf, shortName } from "@/lib/data";
 import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtRange, money } from "@/lib/format";
@@ -16,7 +16,7 @@ import { GapButton } from "../GapButton";
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   // The id is the trip's first interview; if trips regrouped since, find the trip that interview is now on.
   const trip = s.plan.trips.find((t) => t.stops[0].interviewId === id) ?? s.plan.trips.find((t) => t.stops.some((x) => x.interviewId === id));
   if (!trip) notFound();

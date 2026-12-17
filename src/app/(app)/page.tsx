@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { costOf, getSeasonPlan, picksOf, shortName } from "@/lib/data";
+import { costOf, seasonPlan, picksOf, shortName } from "@/lib/data";
 import { findIssues, ISSUE_LABEL } from "@/lib/issues";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtLong, fmtRange, money } from "@/lib/format";
@@ -14,7 +14,7 @@ import { GapButton } from "./trips/GapButton";
 
 export default async function OverviewPage() {
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const today = new Date().toISOString().slice(0, 10);
   const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
   const flights = s.legs.filter((l) => l.mode === "fly");

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { cardPrefs, getSeasonPlan, seasonFlights } from "@/lib/data";
+import { cardPrefs, seasonPlan, seasonFlights } from "@/lib/data";
 import { bestAboveLimit, bestForLounges, loungeMap, recommendCards, type CardScore } from "@/lib/cards/recommend";
 import { AIRLINE_NAME, cardById, LOUNGES_CHECKED, TERMS_CHECKED, TERMS_SOURCE } from "@/lib/cards/catalog";
 import { fmtShort, money } from "@/lib/format";
@@ -36,7 +36,7 @@ function Breakdown({ s }: { s: CardScore }) {
 
 export default async function CardsPage() {
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const flights = seasonFlights(s);
   const prefs = cardPrefs(s);
   const scores = recommendCards(flights, prefs);

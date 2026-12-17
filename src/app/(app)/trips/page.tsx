@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { getSeasonPlan, shortName } from "@/lib/data";
+import { seasonPlan, shortName } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
 import { GapButton } from "./GapButton";
@@ -17,7 +17,7 @@ import { RemovePickButton } from "./RemovePickButton";
 
 export default async function TripsPage() {
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const labels = new Map(
     s.rows.map((r) => [r.interview.id, shortName(r.program)]),
   );

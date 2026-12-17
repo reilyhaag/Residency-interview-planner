@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { MapLegend } from "@/components/map/MapLegend";
-import { getSeasonPlan, interviewDay, shortName } from "@/lib/data";
+import { seasonPlan, interviewDay, shortName } from "@/lib/data";
 import { rankHotels, searchHotels } from "@/lib/hotels";
 import { UsageLimitError } from "@/lib/usage";
 import type { HotelSearchResult } from "@/lib/hotel-types";
@@ -19,7 +19,7 @@ import { PaidPrice } from "@/components/PaidPrice";
 export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string; name?: string }> }) {
   const { key, name: hotelName } = await searchParams;
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const stay = s.stays.find((x) => x.key === key);
   if (!stay) notFound();
   const row = s.rows.find((r) => r.interview.id === stay.interviewId)!;

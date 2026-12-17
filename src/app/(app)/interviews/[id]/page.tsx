@@ -9,14 +9,14 @@ import { ActionForm, ConfirmButton, SubmitButton } from "@/components/form-bits"
 import { SeasonMap } from "@/components/map/SeasonMap";
 import { addEvent, deleteEvent, deleteInterview, updateInterview } from "@/lib/actions";
 import { HotelNightButton } from "../../trips/HotelNightButton";
-import { getInterview, getSeasonPlan, shortName, visiblePrograms } from "@/lib/data";
+import { getInterview, seasonPlan, shortName, visiblePrograms } from "@/lib/data";
 import { nearbyAirports } from "@/lib/geo";
 import { EVENT_LABEL, fmtDay, fmtTime, STATUS_LABEL } from "@/lib/format";
 
 export default async function InterviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await requireUser();
-  const [row, s, programs] = await Promise.all([getInterview(user.id, id), getSeasonPlan(user.id), visiblePrograms(user.id)]);
+  const [row, s, programs] = await Promise.all([getInterview(user.id, id), seasonPlan(user.id), visiblePrograms(user.id)]);
   if (!row) notFound();
   const { interview, program, events } = row;
   const stop = [...s.plan.trips.flatMap((t) => t.stops), ...s.plan.local].find((x) => x.interviewId === id);

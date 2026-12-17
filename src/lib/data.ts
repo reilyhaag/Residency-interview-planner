@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { and, asc, eq, gt, ilike, inArray, like, or } from "drizzle-orm";
 import { db } from "@/db";
 import { apiCache, flightSelections, hotelSelections, rentalCars, type RentalCar, interviewEvents, interviews, invites, profiles, programs, users, type FlightSelection, type HotelSelection, type Interview, type InterviewEvent, type Program } from "@/db/schema";
@@ -119,6 +120,7 @@ export type SeasonPlan = {
 };
 
 export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
+  const t0 = Date.now();
   const [profile, rows, picks, hotels, rentals] = await Promise.all([
     getProfile(userId),
     listInterviews(userId),
@@ -126,12 +128,19 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
     db.select().from(hotelSelections).where(eq(hotelSelections.userId, userId)),
     db.select().from(rentalCars).where(eq(rentalCars.userId, userId)),
   ]);
+  const t1 = Date.now();
   await resolveLocations(rows);
+  const t2 = Date.now();
   const planned = rows.map(toPlanner);
   const home: Home = { ...homeOf(profile), road: await roadLookup(homeOf(profile), planned) };
+  const t3 = Date.now();
   const plan = planTrips(planned, home, new Set(picks.map((p) => p.legKey)));
   const flightPicks = new Map(picks.map((p) => [p.legKey, p]));
+  const t4 = Date.now();
   const fareQuotes = await searchedFares(plan, flightPicks);
+  const t5 = Date.now();
+  if (t5 - t0 > 1500)
+    console.warn(`[slow] season plan ${t5 - t0}ms: db ${t1 - t0}, locations ${t2 - t1}, roads ${t3 - t2}, plan ${t4 - t3}, fares ${t5 - t4}`);
   return {
     profile,
     rows,
@@ -145,6 +154,12 @@ export async function getSeasonPlan(userId: string): Promise<SeasonPlan> {
     hasHome: !!airportByCode(profile.homeAirport),
   };
 }
+
+/**
+ * The season plan once per page render: the layout and the page (and anything else rendering) share it instead of
+ * each building it again. Server actions and the helper call getSeasonPlan so they see their own changes.
+ */
+export const seasonPlan = cache(getSeasonPlan);
 
 /** Flight and hotel picks, for checking them against the plan (lib/issues.ts). */
 export const picksOf = (s: SeasonPlan): Picks => ({ flights: s.picks, hotels: s.hotelPicks, stays: s.stays });

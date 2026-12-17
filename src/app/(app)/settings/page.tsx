@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, Input, Select } from "@/components/kit";
 import { ActionForm, SubmitButton } from "@/components/form-bits";
 import { saveHomeBase } from "@/lib/actions";
-import { getSeasonPlan, listPeople, shortName } from "@/lib/data";
+import { seasonPlan, listPeople, shortName } from "@/lib/data";
 import { isAdmin } from "@/lib/signup";
 import { InvitePeople } from "./InvitePeople";
 import { hasGoogleMaps } from "@/lib/google/maps";
@@ -15,7 +15,7 @@ import { fmtHours } from "@/lib/format";
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const s = await getSeasonPlan(user.id);
+  const s = await seasonPlan(user.id);
   const p = s.profile;
   const labels = new Map(s.rows.map((r) => [r.interview.id, shortName(r.program)]));
   const large = AIRPORTS.filter((a) => a.large).sort((a, b) => a.iata.localeCompare(b.iata));
