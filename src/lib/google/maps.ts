@@ -273,7 +273,7 @@ async function searchNew(query: string): Promise<PlaceHit[]> {
   return (body.places ?? [])
     .filter((p) => p.location)
     .map((p) => {
-      const comp = (t: string) => p.addressComponents?.find((c) => c.types.includes(t))?.shortText ?? "";
+      const comp = (t: string) => p.addressComponents?.find((c) => c.types?.includes(t))?.shortText ?? "";
       return {
         placeId: p.id,
         name: p.displayName?.text ?? "Hospital",

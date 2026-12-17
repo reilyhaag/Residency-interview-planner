@@ -325,10 +325,19 @@ export function costOf(s: SeasonPlan, tripIndex?: number): CostSummary {
 // ---------- Exact locations and real drive times ----------
 
 /** Run `fn` over `items`, a few at a time (keeps Google calls polite). */
-async function eachLimited<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
-  const queue = [...items];
+// A lookup that errors isn't cached, so without a pause it would be retried (and waited on) on every page load.
+const failedLookups = new Map<string, number>();
+async function eachLimited<T>(items: T[], n: number, fn: (x: T) => Promise<void>, id: (x: T) => string) {
+  const now = Date.now();
+  const queue = items.filter((x) => (failedLookups.get(id(x)) ?? 0) < now);
   await Promise.all(Array.from({ length: Math.min(n, queue.length) }, async () => {
-    while (queue.length) await fn(queue.shift()!).catch((e) => console.error("[locations]", e));
+    while (queue.length) {
+      const x = queue.shift()!;
+      await fn(x).catch((e) => {
+        failedLookups.set(id(x), Date.now() + 3_600_000);
+        console.error("[locations]", e);
+      });
+    }
   }));
 }
 
@@ -350,6 +359,7 @@ async function resolveLocations(rows: InterviewRow[]) {
       await db.update(interviews).set({ lat: g.lat, lng: g.lng }).where(eq(interviews.id, r.interview.id));
       Object.assign(r.interview, { lat: g.lat, lng: g.lng });
     },
+    (r) => `i:${r.interview.id}`,
   );
   // Programs with no exact address yet. That includes ones pasted in while Google couldn't be reached: saved with
   // just the pasted name and no city or state, so they had no location and no flights at all.
@@ -366,7 +376,7 @@ async function resolveLocations(rows: InterviewRow[]) {
     const found = { address: hit.address, lat: hit.lat, lng: hit.lng, ...(p.state ? {} : { city: hit.city, state: hit.state, hospital: p.hospital ?? hit.name }) };
     await db.update(programs).set(found).where(eq(programs.id, p.id));
     for (const r of rows) if (r.program.id === p.id) Object.assign(r.program, found);
-  });
+  }, (p) => `p:${p.id}`);
 }
 
 /**
