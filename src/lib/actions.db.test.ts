@@ -80,6 +80,27 @@ describe.skipIf(!base)("authorization (database)", () => {
     expect(await raw`select 1 from rental_cars where interview_id = ${aInterview}`).toHaveLength(0);
   });
 
+  it("booking problems and no-hotel stays: your own picks only", async () => {
+    who.current = A;
+    await raw`insert into profiles (user_id, home_airport) values (${A.id}, 'LAX') on conflict (user_id) do update set home_airport = 'LAX'`;
+    const { getSeasonPlan } = await import("./data");
+    const [stay] = (await getSeasonPlan(A.id)).stays;
+    expect(stay).toBeTruthy();
+    await actions.stayWithoutHotel(stay, "With my aunt");
+    const [own] = await raw`select hotel, status, paid_price from hotel_selections where user_id = ${A.id} and stay_key = ${stay.key}`;
+    expect(own).toMatchObject({ status: "booked", paid_price: 0, hotel: { provider: "own", name: "With my aunt", total: 0 } });
+
+    asB();
+    await actions.setBookingProblem("hotel", stay.key, "not yours");
+    who.current = A;
+    expect((await raw`select problem from hotel_selections where stay_key = ${stay.key}`)[0].problem).toBeNull();
+    await actions.setBookingProblem("hotel", stay.key, "  Payment failed  ");
+    expect((await raw`select problem from hotel_selections where stay_key = ${stay.key}`)[0].problem).toBe("Payment failed");
+    await actions.setBookingProblem("hotel", stay.key, "");
+    expect((await raw`select problem from hotel_selections where stay_key = ${stay.key}`)[0].problem).toBeNull();
+    await actions.clearHotel(stay.key);
+  });
+
   it("doesn't let one person change another's interview, events or gap choices", async () => {
     asB();
     const fd = new FormData();

@@ -296,7 +296,7 @@ export async function pickFlight(legKey: string, offerJson: string, keepBooked =
     .values({ userId: user.id, legKey, offer, status: "tentative" })
     .onConflictDoUpdate({
       target: [flightSelections.userId, flightSelections.legKey],
-      set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, updatedAt: new Date() },
+      set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, problem: null, updatedAt: new Date() },
       ...(keepBooked ? { setWhere: sql`${flightSelections.status} <> 'booked'` } : {}),
     })
     .returning({ id: flightSelections.legKey });
@@ -560,7 +560,7 @@ export async function agentApplyTripPlan(plan: { gaps?: { interviewId: string; s
       // A flight they've already booked stays: the helper's plan only fills in or replaces tentative picks.
       .onConflictDoUpdate({
         target: [flightSelections.userId, flightSelections.legKey],
-        set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, updatedAt: new Date() },
+        set: { offer, status: "tentative", paidPrice: null, riskAccepted: false, problem: null, updatedAt: new Date() },
         setWhere: sql`${flightSelections.status} <> 'booked'`,
       })
       .returning({ legKey: flightSelections.legKey });
@@ -690,7 +690,7 @@ export async function pickHotel(stay: { key: string; checkIn: string; checkOut: 
   await db
     .insert(hotelSelections)
     .values({ userId: user.id, stayKey: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut, hotel: h })
-    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", paidPrice: null, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { hotel: h, checkIn: stay.checkIn, checkOut: stay.checkOut, status: "tentative", paidPrice: null, problem: null, updatedAt: new Date() } });
   refresh();
 }
 
@@ -707,6 +707,34 @@ export async function setHotelStatus(stayKey: string, raw: "tentative" | "booked
   const user = await requireUser();
   const status = pickStatus.parse(raw);
   await db.update(hotelSelections).set({ status, updatedAt: new Date() }).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, stayKey)));
+  refresh();
+}
+
+/** No hotel needed for this stay: staying with family or friends. Saved as the stay's pick, at $0. */
+export async function stayWithoutHotel(stay: { key: string; checkIn: string; checkOut: string }, rawName?: string) {
+  const user = await requireUser();
+  const planned = (await getSeasonPlan(user.id)).stays.find((x) => x.key === stay.key);
+  if (!planned) throw new Error("That stay isn't in your plan anymore. Reload the page.");
+  const name = z.string().trim().max(80).optional().parse(rawName) || "Staying with family or friends";
+  const hotel: HotelOption = { id: "own", provider: "own", name, lat: null, lng: null, miles: null, nightly: 0, total: 0, stars: null, rating: null, reviews: null, link: null, image: null, amenities: [] };
+  const row = { hotel, checkIn: planned.checkIn, checkOut: planned.checkOut, status: "booked", paidPrice: 0, problem: null };
+  await db
+    .insert(hotelSelections)
+    .values({ userId: user.id, stayKey: planned.key, ...row })
+    .onConflictDoUpdate({ target: [hotelSelections.userId, hotelSelections.stayKey], set: { ...row, updatedAt: new Date() } });
+  refresh();
+}
+
+/** Flag something wrong with a booking (a failed payment, a reservation to confirm) until it's sorted; null clears it. */
+export async function setBookingProblem(kind: "flight" | "hotel", key: string, raw: string | null) {
+  const user = await requireUser();
+  const problem = z.string().trim().max(300).nullable().parse(raw) || null;
+  if (kind === "flight") {
+    if (!LEG_KEY.test(key)) throw new Error("Bad leg");
+    await db.update(flightSelections).set({ problem, updatedAt: new Date() }).where(and(eq(flightSelections.userId, user.id), eq(flightSelections.legKey, key)));
+  } else {
+    await db.update(hotelSelections).set({ problem, updatedAt: new Date() }).where(and(eq(hotelSelections.userId, user.id), eq(hotelSelections.stayKey, key)));
+  }
   refresh();
 }
 
@@ -797,7 +825,7 @@ export async function addBookedFlight(legKey: string, fd: FormData) {
   await db
     .insert(flightSelections)
     .values({ userId: user.id, legKey, offer, status: "booked", paidPrice: f.price })
-    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "booked", paidPrice: f.price, riskAccepted: false, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: [flightSelections.userId, flightSelections.legKey], set: { offer, status: "booked", paidPrice: f.price, riskAccepted: false, problem: null, updatedAt: new Date() } });
   refresh();
 }
 

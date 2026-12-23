@@ -195,6 +195,8 @@ export const flightSelections = pgTable(
     paidPrice: integer("paid_price"),
     /** They know this flight lands too late or leaves mid-interview and are taking it anyway: noted, not flagged. */
     riskAccepted: boolean("risk_accepted").notNull().default(false),
+    /** Something wrong with the booking they want flagged until it's sorted. */
+    problem: text("problem"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
   },
@@ -215,6 +217,8 @@ export const hotelSelections = pgTable(
     status: text("status").notNull().default("tentative"), // tentative | booked
     /** What the whole stay actually cost, once booked (whole dollars). */
     paidPrice: integer("paid_price"),
+    /** Something wrong with the booking they want flagged until it's sorted (e.g. "Payment failed twice"). */
+    problem: text("problem"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
   },

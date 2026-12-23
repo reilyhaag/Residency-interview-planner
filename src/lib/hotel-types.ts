@@ -1,7 +1,8 @@
 // Shared by the server (search) and the browser (hotel cards).
 export type HotelOption = {
   id: string;
-  provider: "google" | "sample";
+  /** "own": no hotel needed, staying with family or friends (costs nothing). */
+  provider: "google" | "sample" | "own";
   name: string;
   lat: number | null;
   lng: number | null;

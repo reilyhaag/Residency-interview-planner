@@ -8,7 +8,7 @@ import { LAND_BEFORE_MIN, pickProblem, windowTooShort, type Leg, type Plan } fro
 import type { Stay } from "./stays";
 
 export type Issue = {
-  kind: "conflict" | "too-tight" | "gap" | "no-location" | "pick-mismatch" | "orphan-pick";
+  kind: "conflict" | "too-tight" | "gap" | "no-location" | "pick-mismatch" | "orphan-pick" | "booking-problem";
   title: string;
   detail: string;
   href: string;
@@ -18,8 +18,8 @@ export type Issue = {
 
 /** What's been picked, for checking picks against the plan. Keys are leg keys and stay keys. */
 export type Picks = {
-  flights: Map<string, { status: string; riskAccepted?: boolean; offer: { departLocal: string; arriveLocal: string; from: string; to: string; airlineName?: string; segments?: { flightNumber: string }[] } }>;
-  hotels: Map<string, { status: string; checkIn: string; checkOut: string; hotel: { name: string } }>;
+  flights: Map<string, { status: string; riskAccepted?: boolean; problem?: string | null; offer: { departLocal: string; arriveLocal: string; from: string; to: string; airlineName?: string; segments?: { flightNumber: string }[] } }>;
+  hotels: Map<string, { status: string; checkIn: string; checkOut: string; problem?: string | null; hotel: { name: string } }>;
   stays: Stay[];
 };
 
@@ -30,6 +30,7 @@ export const ISSUE_LABEL: Record<Issue["kind"], string> = {
   "no-location": "Location",
   "pick-mismatch": "Check flight",
   "orphan-pick": "Not in plan",
+  "booking-problem": "Booking problem",
 };
 
 const fmtTime = (local: string) => {
@@ -149,6 +150,8 @@ export function placeStrayFlight(offer: PickedOffer, legs: Leg[], picked: Map<st
  */
 export function pickIssues(plan: Plan, picks: Picks): Issue[] {
   const out: Issue[] = [];
+  // Problems they flagged themselves (a payment that failed, a booking to confirm) come first, until they clear them.
+  out.push(...bookingProblems(picks));
   const legs = new Map(plan.trips.flatMap((t) => t.legs).map((l) => [l.key, l]));
   const stops = new Map(plan.trips.flatMap((t) => t.stops).map((s) => [s.interviewId, s]));
   for (const [key, p] of picks.flights) {
@@ -203,5 +206,16 @@ export function pickIssues(plan: Plan, picks: Picks): Issue[] {
             : "This hotel was picked for a stay your plan no longer has. Remove it, and pick again for the new dates.",
         href: "/trips#not-in-plan",
       });
+  return out;
+}
+
+/** Bookings they flagged as having a problem, with the note they wrote. */
+export function bookingProblems(picks: Pick<Picks, "flights" | "hotels">): Issue[] {
+  const out: Issue[] = [];
+  for (const [key, h] of picks.hotels)
+    if (h.problem)
+      out.push({ kind: "booking-problem", title: `${h.hotel.name}, ${day(h.checkIn)}–${day(h.checkOut)}`, detail: h.problem, href: `/trips/stay?key=${encodeURIComponent(key)}` });
+  for (const [key, p] of picks.flights)
+    if (p.problem) out.push({ kind: "booking-problem", title: flightName(p.offer), detail: p.problem, href: `/trips/leg?key=${encodeURIComponent(key)}` });
   return out;
 }

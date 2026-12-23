@@ -35,3 +35,20 @@ describe("findIssues", () => {
     expect(issues.find((i) => i.kind === "no-location")).toMatchObject({ title: "hoag", href: "/interviews/hoag" });
   });
 });
+
+describe("booking problems", () => {
+  const plan = planTrips([iv("duke", "2027-02-05", { lat: 36.0014, lng: -78.9382 })], home);
+  const stay = { key: "duke@2027-02-04", interviewId: "duke", checkIn: "2027-02-04", checkOut: "2027-02-05", nights: 1, location: null, tripIndex: 0 };
+  const hotel = (problem: string | null) => ({ status: "tentative", checkIn: "2027-02-04", checkOut: "2027-02-05", problem, hotel: { name: "Millennium Hotel Durham" } });
+
+  it("lists a flagged hotel first, with their note and a link to the stay", () => {
+    const issues = findIssues(plan, new Map(), { flights: new Map(), hotels: new Map([[stay.key, hotel("Payment failed with two cards")]]), stays: [stay] });
+    expect(issues[0]).toMatchObject({ kind: "booking-problem", detail: "Payment failed with two cards", href: `/trips/stay?key=${encodeURIComponent(stay.key)}` });
+    expect(issues[0].title).toContain("Millennium Hotel Durham");
+  });
+
+  it("drops it once it's marked sorted", () => {
+    const issues = findIssues(plan, new Map(), { flights: new Map(), hotels: new Map([[stay.key, hotel(null)]]), stays: [stay] });
+    expect(issues.some((i) => i.kind === "booking-problem")).toBe(false);
+  });
+});

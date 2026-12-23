@@ -32,17 +32,32 @@ export function TripCard({
   const carlessList = carlessDrives(t);
   const carless = new Map(carlessList.map((d) => [d.leg.key, d]));
   // Rental car: the one they added for an interview on this trip, else defaults from the flights.
-  const rental = s.rentals.find((r) => t.stops.some((x) => x.interviewId === r.interviewId)) ?? null;
+  const rental =
+    s.rentals.find((r) =>
+      t.stops.some((x) => x.interviewId === r.interviewId),
+    ) ?? null;
   const flown = t.legs.filter((l) => l.mode === "fly");
   const pickOf = (l: (typeof t.legs)[number]) => s.picks.get(l.key)?.offer;
   const firstIn = flown.find((l) => l.to.kind === "stop");
   const lastOut = [...flown].reverse().find((l) => l.from.kind === "stop");
   const need = carlessList[0];
   const rentalDefaults = {
-    pickup: need?.pickup ?? (firstIn ? (pickOf(firstIn)?.to ?? firstIn.toAirport ?? "") : ""),
-    pickupDate: need?.from ?? (firstIn ? (pickOf(firstIn)?.arriveLocal.slice(0, 10) ?? firstIn.date) : t.start),
-    dropoff: carlessList.at(-1)?.dropoff ?? (lastOut ? (pickOf(lastOut)?.from ?? lastOut.fromAirport ?? "") : ""),
-    dropoffDate: carlessList.at(-1)?.until ?? (lastOut ? (pickOf(lastOut)?.departLocal.slice(0, 10) ?? lastOut.date) : t.end),
+    pickup:
+      need?.pickup ??
+      (firstIn ? (pickOf(firstIn)?.to ?? firstIn.toAirport ?? "") : ""),
+    pickupDate:
+      need?.from ??
+      (firstIn
+        ? (pickOf(firstIn)?.arriveLocal.slice(0, 10) ?? firstIn.date)
+        : t.start),
+    dropoff:
+      carlessList.at(-1)?.dropoff ??
+      (lastOut ? (pickOf(lastOut)?.from ?? lastOut.fromAirport ?? "") : ""),
+    dropoffDate:
+      carlessList.at(-1)?.until ??
+      (lastOut
+        ? (pickOf(lastOut)?.departLocal.slice(0, 10) ?? lastOut.date)
+        : t.end),
   };
   return (
     <Card className="gap-0 py-0">
@@ -219,8 +234,17 @@ export function TripCard({
                       <TriangleAlert aria-hidden /> No flight makes it
                     </Badge>
                   )}
+                  {pick?.problem && (
+                    <Badge variant="warning" title={pick.problem}>
+                      <TriangleAlert aria-hidden /> Booking problem
+                    </Badge>
+                  )}
                   {problem && pick?.riskAccepted && (
-                    <Badge variant="quiet">{problem.kind === "late" ? `Tight: lands ${fmtTime(pick.offer.arriveLocal)}` : `Tight: leaves ${fmtTime(pick.offer.departLocal)}`}</Badge>
+                    <Badge variant="quiet">
+                      {problem.kind === "late"
+                        ? `Tight: lands ${fmtTime(pick.offer.arriveLocal)}`
+                        : `Tight: leaves ${fmtTime(pick.offer.departLocal)}`}
+                    </Badge>
                   )}
                   {problem && !pick?.riskAccepted && (
                     <Badge variant="warning">
@@ -296,8 +320,10 @@ export function TripCard({
                               · {fmtDay(hp?.checkIn ?? x.checkIn)} →{" "}
                               {fmtDay(hp?.checkOut ?? x.checkOut)} · {x.nights}{" "}
                               night{x.nights > 1 ? "s" : ""} needed
-                              {hp?.hotel.nightly != null &&
-                                ` · ${money(hp.hotel.nightly)}/night`}
+                              {hp?.hotel.provider === "own"
+                                ? " · $0"
+                                : hp?.hotel.nightly != null &&
+                                  ` · ${money(hp.hotel.nightly)}/night`}
                             </span>
                           </span>
                           {hp &&
@@ -308,7 +334,12 @@ export function TripCard({
                                 {fmtDay(x.checkIn)} → {fmtDay(x.checkOut)}
                               </Badge>
                             )}
-                          {hp && (
+                          {hp?.problem && (
+                            <Badge variant="warning" title={hp.problem}>
+                              <TriangleAlert aria-hidden /> Booking problem
+                            </Badge>
+                          )}
+                          {hp && hp.hotel.provider !== "own" && (
                             <Badge
                               variant={
                                 hp.status === "booked" ? "success" : "info"
@@ -340,7 +371,12 @@ export function TripCard({
           interviewId={t.stops[0].interviewId}
           rental={rental}
           defaults={rentalDefaults}
-          compareUrl={carRentalUrl({ pickup: rentalDefaults.pickup || null, dropoff: rentalDefaults.dropoff || null, from: rentalDefaults.pickupDate, until: rentalDefaults.dropoffDate })}
+          compareUrl={carRentalUrl({
+            pickup: rentalDefaults.pickup || null,
+            dropoff: rentalDefaults.dropoff || null,
+            from: rentalDefaults.pickupDate,
+            until: rentalDefaults.dropoffDate,
+          })}
           needed={carlessList.length > 0}
         />
       )}

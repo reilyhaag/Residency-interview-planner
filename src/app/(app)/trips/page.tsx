@@ -1,16 +1,16 @@
 import Link from "next/link";
-import { BedDouble, Car, Plane } from "lucide-react";
+import { BedDouble, Car, Plane, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/auth";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SeasonMap } from "@/components/map/SeasonMap";
-import { seasonPlan, shortName } from "@/lib/data";
+import { picksOf, seasonPlan, shortName } from "@/lib/data";
 import { seasonMapData } from "@/lib/map-data";
 import { fmtDay, fmtHours, fmtRange, fmtTime, money } from "@/lib/format";
 import { GapButton } from "./GapButton";
 import { MovePickButton } from "./MovePickButton";
-import { placeStrayFlight } from "@/lib/issues";
+import { bookingProblems, placeStrayFlight } from "@/lib/issues";
 import { HotelNightButton } from "./HotelNightButton";
 import { TripCard } from "./TripCard";
 import { RemovePickButton } from "./RemovePickButton";
@@ -21,6 +21,7 @@ export default async function TripsPage() {
   const labels = new Map(
     s.rows.map((r) => [r.interview.id, shortName(r.program)]),
   );
+  const problems = bookingProblems(picksOf(s));
   const gapBefore = new Map(s.plan.gaps.map((g) => [g.interviewId, g]));
   const map = seasonMapData(s);
   // Picks saved under a leg or stay the plan no longer has (an interview added, removed or regrouped).
@@ -57,6 +58,30 @@ export default async function TripsPage() {
           </Link>
         </p>
       </div>
+
+      {problems.length > 0 && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-2xl bg-status-warning/50 p-4 text-sm text-status-warning-foreground"
+        >
+          <p className="flex items-center gap-2 font-medium">
+            <TriangleAlert className="size-4" aria-hidden />
+            {problems.length === 1
+              ? "A booking needs sorting out"
+              : `${problems.length} bookings need sorting out`}
+          </p>
+          <ul className="space-y-1">
+            {problems.map((p) => (
+              <li key={p.href}>
+                <Link href={p.href} className="font-medium underline">
+                  {p.title}
+                </Link>
+                : {p.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {!s.hasHome && (
         <Card>

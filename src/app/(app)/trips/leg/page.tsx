@@ -20,6 +20,7 @@ import { UsageLimitError } from "@/lib/usage";
 import { PickButton, PickControls, RiskButton } from "./FlightButtons";
 import { BookedFlightForm } from "./BookedFlightForm";
 import { PaidPrice } from "@/components/PaidPrice";
+import { BookingProblem } from "@/components/BookingProblem";
 import { BUMP_TIPS, CARRIER_STATS_PERIOD, CARRIER_STATS_SOURCE, offerRisk, riskCost, type OfferRisk } from "@/lib/flights/risk";
 
 const GROUND_ICON = { drive: Car, transit: Bus, rideshare: CarTaxiFront } as const;
@@ -278,6 +279,7 @@ export default async function LegPage({ searchParams }: { searchParams: Promise<
                 <RiskButton legKey={leg.key} accepted={pick.riskAccepted} />
               </div>
             )}
+            <BookingProblem kind="flight" pickKey={leg.key} problem={pick.problem} />
             <div className="basis-full">
               <PaidPrice kind="flight" pickKey={leg.key} paid={pick.paidPrice} quoted={pick.offer.price} />
             </div>

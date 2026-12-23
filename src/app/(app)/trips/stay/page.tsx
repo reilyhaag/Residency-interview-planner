@@ -13,7 +13,8 @@ import { rankHotels, searchHotels } from "@/lib/hotels";
 import { UsageLimitError } from "@/lib/usage";
 import type { HotelSearchResult } from "@/lib/hotel-types";
 import { fmtDay, fmtTime, money } from "@/lib/format";
-import { HotelPickControls, PickHotelButton } from "./HotelButtons";
+import { HotelPickControls, NoHotelButton, PickHotelButton } from "./HotelButtons";
+import { BookingProblem } from "@/components/BookingProblem";
 import { PaidPrice } from "@/components/PaidPrice";
 
 export default async function StayPage({ searchParams }: { searchParams: Promise<{ key?: string; name?: string }> }) {
@@ -39,6 +40,7 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
   const hotels = result ? (hotelName ? result.hotels.slice(0, 15) : rankHotels(result.hotels).slice(0, 15)) : [];
   const pick = s.hotelPicks.get(stay.key);
   const stayRef = { key: stay.key, checkIn: stay.checkIn, checkOut: stay.checkOut };
+  const ownStay = pick?.hotel.provider === "own";
   const points = [
     ...(stay.location ? [{ id: "interview", kind: "interview" as const, focus: true, label: name, sub: "Interview site", lat: stay.location.lat, lng: stay.location.lng }] : []),
     ...hotels.filter((h) => h.lat != null && h.lng != null).map((h) => ({ id: h.id, kind: "hotel" as const, picked: pick?.hotel.id === h.id, label: h.name, sub: h.nightly ? `${money(h.nightly)}/night` : undefined, lat: h.lat!, lng: h.lng! })),
@@ -59,9 +61,24 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
           Near {place}
           {day?.startTime && ` · interview starts ${fmtTime(day.startTime)}`}
         </p>
+        <div className="mt-3">
+          <NoHotelButton stay={stayRef} current={ownStay} />
+        </div>
       </div>
 
-      {pick && (
+      {pick && ownStay && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="font-medium">No hotel needed</CardTitle>
+            <CardDescription>{pick.hotel.name}. This stay counts as $0. Pick a hotel below if that changes.</CardDescription>
+            <CardAction>
+              <HotelPickControls stayKey={stay.key} booked={false} removeOnly />
+            </CardAction>
+          </CardHeader>
+        </Card>
+      )}
+
+      {pick && !ownStay && (
         <Card>
           <CardHeader>
             <CardTitle className="font-medium">Your pick</CardTitle>
@@ -78,6 +95,7 @@ export default async function StayPage({ searchParams }: { searchParams: Promise
               </p>
             </div>
             <HotelPickControls stayKey={stay.key} booked={pick.status === "booked"} />
+            <BookingProblem kind="hotel" pickKey={stay.key} problem={pick.problem} />
             <div className="basis-full">
               <PaidPrice kind="hotel" pickKey={stay.key} paid={pick.paidPrice} quoted={pick.hotel.total ?? (pick.hotel.nightly != null ? pick.hotel.nightly * stay.nights : null)} />
             </div>
